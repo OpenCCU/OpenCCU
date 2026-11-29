@@ -190,11 +190,11 @@ probe_radio_module() {
   if [[ -n "${RF_GPIO_PROBE_TIMEOUT}" ]] && [[ "${RF_GPIO_PROBE_TIMEOUT}" != "0" ]]; then
     if [[ "${RF_PROBE_PASS}" == "short" ]] && [[ "${PROBE_GPIO}" == "true" ]]; then
       # busybox' timeout execs the program itself and has it killed, so the
-      # shell waiting for it reports "Terminated" on its stderr. Thus that
-      # wait happens in a shell whose stderr is /dev/null, while the program
-      # keeps the original stderr (fd 3). The trailing "exit" keeps ash from
-      # merging the group into the subshell, which would undo this.
-      RF_INFO=$({ (exec 2>&3 /usr/bin/timeout "${RF_GPIO_PROBE_TIMEOUT}" /bin/detect_radio_module "/dev/${1}"); exit $?; } 3>&2 2>/dev/null)
+      # shell waiting for it reports "Terminated" on its stderr. A plain
+      # 2>/dev/null on the command does not help (it only applies to the
+      # killed process), thus the wait happens in a group whose stderr is
+      # /dev/null.
+      RF_INFO=$({ /usr/bin/timeout "${RF_GPIO_PROBE_TIMEOUT}" /bin/detect_radio_module "/dev/${1}"; } 2>/dev/null)
       PROBE_RC=$?
       # coreutils' timeout exits with 124, busybox's with the signal's status (143)
       if [[ ${PROBE_RC} -eq 124 ]] || [[ ${PROBE_RC} -gt 128 ]]; then
