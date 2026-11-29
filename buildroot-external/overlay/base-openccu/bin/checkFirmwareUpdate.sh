@@ -194,8 +194,7 @@ if command -v flock >/dev/null 2>&1 &&
 fi
 
 if ! use_fresh_cache; then
-  if [[ ${HAVE_FLOCK} -eq 1 ]]; then
-    exec 8>"${LOCK_DIR}/checkFirmwareUpdate.lock"
+  if [[ ${HAVE_FLOCK} -eq 1 ]] && command exec 8>"${LOCK_DIR}/checkFirmwareUpdate.lock"; then
     if ! flock -w "${LOCK_TIMEOUT}" 8; then
       echo "ERROR: timeout waiting for a concurrently running online update check."
       exit 4
@@ -207,8 +206,11 @@ if ! use_fresh_cache; then
 
     # download releases json (temporary files are created within the cache
     # directory so that they can be atomically moved into the cache)
-    RELEASES_TMP=$(mktemp "${TMP_DIR}/.releases.XXXXXX")
-    HEADERS_TMP=$(mktemp "${TMP_DIR}/.headers.XXXXXX")
+    if ! RELEASES_TMP=$(mktemp "${TMP_DIR}/.releases.XXXXXX") ||
+       ! HEADERS_TMP=$(mktemp "${TMP_DIR}/.headers.XXXXXX"); then
+      echo "ERROR: could not create temporary files in '${TMP_DIR}'."
+      exit 4
+    fi
 
     set -- -L --silent \
            --connect-timeout "${CURL_CONNECT_TIMEOUT}" --max-time "${CURL_MAX_TIME}" \
@@ -237,15 +239,15 @@ if ! use_fresh_cache; then
       304)
         # cached release information is still up to date
         if [[ -n "${CACHE_JSON}" ]] && [[ -s "${CACHE_JSON}" ]]; then
-          touch "${CACHE_JSON}"
+          touch "${CACHE_JSON}" 2>/dev/null || true
           RELEASES_JSON="${CACHE_JSON}"
         fi
       ;;
       200)
         # only cache valid release information (no error responses)
         if [[ -n "${CACHE_JSON}" ]] &&
-           /usr/bin/jq -e '.assets | type == "array"' "${RELEASES_TMP}" >/dev/null 2>&1; then
-          mv -f "${RELEASES_TMP}" "${CACHE_JSON}"
+           /usr/bin/jq -e '.assets | type == "array"' "${RELEASES_TMP}" >/dev/null 2>&1 &&
+           mv -f "${RELEASES_TMP}" "${CACHE_JSON}"; then
           RELEASES_TMP=""
           ETAG=$(sed -n 's/^[Ee][Tt][Aa][Gg]:[[:space:]]*//p' "${HEADERS_TMP}" | tr -d '\r' | tail -n 1)
           if [[ -n "${ETAG}" ]]; then
@@ -338,8 +340,7 @@ if [[ -n "${RELEASES_JSON}" ]] && [[ -s "${RELEASES_JSON}" ]]; then
       fi
 
       # refuse to run concurrently with another firmware update download
-      if [[ ${HAVE_FLOCK} -eq 1 ]]; then
-        exec 9>"${LOCK_DIR}/checkFirmwareUpdate.apply.lock"
+      if [[ ${HAVE_FLOCK} -eq 1 ]] && command exec 9>"${LOCK_DIR}/checkFirmwareUpdate.apply.lock"; then
         if ! flock -n 9; then
           echo "ERROR: another firmware update is already in progress."
           exit 4
