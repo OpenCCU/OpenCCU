@@ -14,6 +14,11 @@ fi
 # create temp update directory
 UPDATEDIR=$(mktemp -d -p /usr/local/tmp)
 
+# make sure UPDATEDIR is removed on every exit path
+# (also on error exits) so that no partly unpacked addon
+# data is left behind on the userfs
+trap 'rm -rf "${UPDATEDIR}"' EXIT
+
 # unarchive addon archive
 umask 022
 if ! /bin/tar -C "${UPDATEDIR}" --warning=no-timestamp --no-same-owner --no-same-permissions -xf /usr/local/tmp/new_addon.tar.gz; then
@@ -33,14 +38,15 @@ fi
 
 # if there are any *.sha256 files we verify
 # the integrity of the archive via the included SHA256 checksums
-(cd "${UPDATEDIR}";
+# (105: UPDATEDIR not accessible, 106: checksum mismatch)
+(cd "${UPDATEDIR}" || exit 105
   for chk_file in "${UPDATEDIR}"/*.sha256; do
     [ -f "${chk_file}" ] || break
     if ! /usr/bin/sha256sum -sc "${chk_file}"; then
       exit 106
     fi
   done
-) || exit 105
+) || exit $?
 
 # perform addon install by executing the 'update_script' script
 (cd "${UPDATEDIR}" && ./update_script HM-RASPBERRYMATIC 2>/dev/null >/dev/null)
