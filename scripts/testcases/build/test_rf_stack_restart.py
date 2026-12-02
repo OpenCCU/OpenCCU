@@ -93,6 +93,7 @@ class RFStackRestartTest(unittest.TestCase):
 
             for name, text in (("monit", FAKE_MONIT),
                                ("logger", 'echo "logger $*" >>"$CALLS"\n'),
+                               ("triggerAlarm.tcl", 'echo "triggerAlarm $*" >>"$CALLS"\n'),
                                ("sleep", ":\n")):
                 path = bindir / name
                 path.write_text(text if text.startswith("#!") else "#!/bin/sh\n" + text)
@@ -114,6 +115,8 @@ class RFStackRestartTest(unittest.TestCase):
 
             source = SCRIPT.read_text()
             for old, new in (("MONIT=/usr/bin/monit", f"MONIT={bindir / 'monit'}"),
+                             ("TRIGGERALARM=/bin/triggerAlarm.tcl",
+                              f"TRIGGERALARM={bindir / 'triggerAlarm.tcl'}"),
                              ("INITD=/etc/init.d", f"INITD={initd}"),
                              ("RUNDIR=/var/run", f"RUNDIR={rundir}"),
                              ("LOCK=/var/run/restartRFStack.lock", f"LOCK={lock}"),
@@ -257,14 +260,23 @@ class RFStackRestartTest(unittest.TestCase):
         self.assertFalse(any("still missing" in line for line in lines))
         self.assertFalse(locked)
 
-    def test_goes_on_if_the_devices_do_not_appear(self):
-        """Like a normal start, rfd and HMIPServer are started after two tries."""
-        lines, _ = self.run_script({"multimacd", "rfd", "HMIPServer"}, mmd_fails=5)
+    def test_asks_for_a_reboot_if_the_devices_do_not_appear(self):
+        """rfd is not started without its device, which would disable its interface."""
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"}, mmd_fails=5,
+                                        returncode=1)
+        actions = self.actions(lines)
         self.assertEqual(lines.count("S60multimacd restart"), 2)
         self.assertTrue(any("still missing" in line for line in lines))
-        self.assertIn("S61rfd start", lines)
-        self.assertIn("S62HMServer start", lines)
-        self.assertIn("monit monitor rfdDevice", lines)
+        self.assertNotIn("S61rfd start", actions)
+        self.assertNotIn("S62HMServer start", actions)
+        alarms = [line for line in actions if line.startswith("triggerAlarm")]
+        self.assertEqual(len(alarms), 1)
+        self.assertIn("reboot required", alarms[0])
+        self.assertIn("WatchDog: rf-stack-restart", alarms[0])
+        # only multimacd is watched by monit again
+        monitored = [line for line in actions if line.startswith("monit monitor")]
+        self.assertEqual(monitored, ["monit monitor multimacd"])
+        self.assertFalse(locked)
 
     def test_monitoring_is_resumed_if_ended_early(self):
         """A signal in the middle of the restart does not leave monit off."""
