@@ -16,9 +16,10 @@
 # The script
 #  - stops monit from monitoring the daemons, so that monit does not restart
 #    them in between,
-#  - stops HMIPServer and rfd, restarts multimacd (which waits until the new
-#    /dev/mmd_* devices are ready) and starts rfd and HMIPServer again,
-#  - and resumes monitoring.
+#  - stops HMIPServer and rfd, restarts multimacd, waits until the new
+#    /dev/mmd_* devices exist (S61rfd would otherwise disable the RF interface
+#    in rfd.conf) and starts rfd and HMIPServer again,
+#  - and resumes monitoring, also if it is ended early (e.g. by a signal).
 # Only the daemons running when it starts are restarted. Without multimacd
 # (rfd and HMIPServer use the radio module directly) only rfd and HMIPServer
 # are restarted, which also closes the stale connection of the HB-RF-ETH.
@@ -29,8 +30,10 @@
 MONIT=/usr/bin/monit
 INITD=/etc/init.d
 RUNDIR=/var/run
+DEVDIR=/dev
 LOCKDIR=/var/run/restartRFStack.lock
-# seconds to wait for monit to unmonitor a service
+# seconds to wait for monit to unmonitor a service and for the devices of
+# multimacd to appear
 TIMEOUT=60
 
 REASON=${1:-requested}
@@ -61,8 +64,42 @@ wait_unmonitored() {
   log "monit did not stop monitoring ${1} within ${TIMEOUT}s"
 }
 
+# wait until the devices of multimacd exist
+wait_devices() {
+  local i=0
+  while [ ${i} -lt ${TIMEOUT} ]; do
+    if [ -c "${DEVDIR}/mmd_bidcos" ] && [ -c "${DEVDIR}/mmd_hmip" ]; then
+      return 0
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+
 monitor() {
   ${MONIT} monitor "${1}" >/dev/null 2>&1
+}
+
+# resume monitoring of a daemon and of its stale device check
+resume() {
+  monitor "${1}"
+  case "${1}" in
+    rfd|HMIPServer) monitor "${1}Device" ;;
+  esac
+}
+
+# the daemons not monitored by monit at the moment
+UNMONITORED=""
+
+# shellcheck disable=SC2329,SC2317 # only called from the EXIT trap
+cleanup() {
+  local service
+  # ended early: never leave the RF stack without the monit watchdog
+  for service in ${UNMONITORED}; do
+    resume "${service}"
+  done
+  rm -rf "${LOCKDIR}"
 }
 
 # only one restart at a time: monit repeats the check while the session of
@@ -77,7 +114,9 @@ if ! mkdir "${LOCKDIR}" 2>/dev/null; then
   mkdir "${LOCKDIR}" 2>/dev/null || exit 0
 fi
 echo $$ >"${LOCKDIR}/pid"
-trap 'rm -rf "${LOCKDIR}"' EXIT
+trap cleanup EXIT
+# dash and BusyBox ash do not run the EXIT trap on a fatal signal
+trap 'exit 1' HUP INT TERM
 
 MULTIMACD=0
 RFD=0
@@ -100,6 +139,7 @@ SERVICES=""
 [ ${RFD} -eq 1 ] && SERVICES="${SERVICES} rfd"
 [ ${MULTIMACD} -eq 1 ] && SERVICES="${SERVICES} multimacd"
 for service in ${SERVICES}; do
+  UNMONITORED="${UNMONITORED} ${service}"
   ${MONIT} unmonitor "${service}" >/dev/null 2>&1
 done
 for service in ${SERVICES}; do
@@ -108,23 +148,27 @@ done
 
 [ ${HMIPSERVER} -eq 1 ] && "${INITD}/S62HMServer" stop
 [ ${RFD} -eq 1 ] && "${INITD}/S61rfd" stop
-[ ${MULTIMACD} -eq 1 ] && "${INITD}/S60multimacd" restart
+if [ ${MULTIMACD} -eq 1 ]; then
+  "${INITD}/S60multimacd" restart
+  # S60multimacd gives up after a while; try once more, then go on like a
+  # normal start does
+  if ! wait_devices; then
+    log "/dev/mmd_bidcos or /dev/mmd_hmip missing after restarting multimacd, retrying"
+    "${INITD}/S60multimacd" restart
+    wait_devices || log "/dev/mmd_bidcos or /dev/mmd_hmip still missing"
+  fi
+fi
 [ ${RFD} -eq 1 ] && "${INITD}/S61rfd" start
 [ ${HMIPSERVER} -eq 1 ] && "${INITD}/S62HMServer" start
 
 # monitoring a check also monitors the services it depends on, but not the
 # other way round: resume the stale device checks explicitly
-if [ ${MULTIMACD} -eq 1 ]; then
-  monitor multimacd
-fi
-if [ ${RFD} -eq 1 ]; then
-  monitor rfd
-  monitor rfdDevice
-fi
-if [ ${HMIPSERVER} -eq 1 ]; then
-  monitor HMIPServer
-  monitor HMIPServerDevice
-fi
+for service in multimacd rfd HMIPServer; do
+  case " ${UNMONITORED} " in
+    *" ${service} "*) resume "${service}" ;;
+  esac
+done
+UNMONITORED=""
 
 log "RF stack restarted (${REASON})"
 exit 0

@@ -46,13 +46,32 @@ DEAD_PID = 2 ** 22 + 1
 # the shell of the image is BusyBox ash; fall back to sh where it is missing
 SHELL = ["busybox", "sh"] if shutil.which("busybox") else ["sh"]
 
+# init scripts: record their calls; a multimacd restart removes the
+# /dev/mmd_* devices and creates new ones unless MMD_FAILS restarts are still
+# to fail; stopping HMIPServer sends SIGTERM to the script if KILL_ON_STOP is set
 FAKE_INIT = """#!/bin/sh
 echo "$(basename "$0") $*" >>"$CALLS"
+case "$(basename "$0") $1" in
+  "S60multimacd restart")
+    rm -f "$DEVDIR/mmd_bidcos" "$DEVDIR/mmd_hmip"
+    n=$(cat "$STATE/mmd_restarts" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo $n >"$STATE/mmd_restarts"
+    if [ "$n" -gt "${MMD_FAILS:-0}" ]; then
+      touch "$DEVDIR/mmd_bidcos" "$DEVDIR/mmd_hmip"
+    fi
+    ;;
+  "S62HMServer stop")
+    [ -n "$KILL_ON_STOP" ] && kill -TERM "$PPID"
+    ;;
+esac
+exit 0
 """
 
 
 class RFStackRestartTest(unittest.TestCase):
-    def run_script(self, running, lock_pid=None, never_unmonitor=False):
+    def run_script(self, running, lock_pid=None, never_unmonitor=False, mmd_fails=0,
+                   kill_on_stop=False, returncode=0):
         """Run the real script; running lists the daemons with a live pid."""
         with tempfile.TemporaryDirectory(prefix="rf-stack-") as temp:
             root = Path(temp)
@@ -66,6 +85,8 @@ class RFStackRestartTest(unittest.TestCase):
             rundir = root / "run"
             rundir.mkdir()
             lockdir = rundir / "restartRFStack.lock"
+            devdir = root / "dev"
+            devdir.mkdir()
 
             for name, text in (("monit", FAKE_MONIT),
                                ("logger", 'echo "logger $*" >>"$CALLS"\n'),
@@ -94,6 +115,9 @@ class RFStackRestartTest(unittest.TestCase):
                              ("INITD=/etc/init.d", f"INITD={initd}"),
                              ("RUNDIR=/var/run", f"RUNDIR={rundir}"),
                              ("LOCKDIR=/var/run/restartRFStack.lock", f"LOCKDIR={lockdir}"),
+                             ("DEVDIR=/dev", f"DEVDIR={devdir}"),
+                             # the fake devices are plain files
+                             ('[ -c "${DEVDIR}/', '[ -e "${DEVDIR}/'),
                              ("TIMEOUT=60", "TIMEOUT=3"),
                              # BusyBox ash may run its own applets before the
                              # PATH, so call the fakes by their path
@@ -104,12 +128,15 @@ class RFStackRestartTest(unittest.TestCase):
             script = root / "restartRFStack.sh"
             script.write_text(source)
 
-            env = dict(os.environ, CALLS=str(calls), STATE=str(state),
-                       PATH=f"{bindir}:{os.environ['PATH']}")
+            env = dict(os.environ, CALLS=str(calls), STATE=str(state), DEVDIR=str(devdir),
+                       MMD_FAILS=str(mmd_fails), PATH=f"{bindir}:{os.environ['PATH']}")
             if never_unmonitor:
                 env["NEVER_UNMONITOR"] = "1"
-            subprocess.run([*SHELL, str(script), "HB-RF-ETH session reset"], check=True,
-                           capture_output=True, text=True, timeout=20, env=env)
+            if kill_on_stop:
+                env["KILL_ON_STOP"] = "1"
+            result = subprocess.run([*SHELL, str(script), "HB-RF-ETH session reset"],
+                                    capture_output=True, text=True, timeout=20, env=env)
+            self.assertEqual(result.returncode, returncode, result.stderr)
             lines = calls.read_text().splitlines() if calls.exists() else []
             return lines, lockdir.exists()
 
@@ -201,6 +228,46 @@ class RFStackRestartTest(unittest.TestCase):
                                         never_unmonitor=True)
         self.assertIn("S60multimacd restart", lines)
         self.assertTrue(any("did not stop monitoring" in line for line in lines))
+        self.assertFalse(locked)
+
+    def test_waits_for_the_devices_of_multimacd(self):
+        """rfd is started only once the new /dev/mmd_* devices exist."""
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"}, mmd_fails=1)
+        actions = self.actions(lines)
+        self.assertEqual(actions[3:8], [
+            "S62HMServer stop",
+            "S61rfd stop",
+            "S60multimacd restart",
+            "S60multimacd restart",
+            "S61rfd start",
+        ])
+        self.assertTrue(any("retrying" in line for line in lines))
+        self.assertFalse(any("still missing" in line for line in lines))
+        self.assertFalse(locked)
+
+    def test_goes_on_if_the_devices_do_not_appear(self):
+        """Like a normal start, rfd and HMIPServer are started after two tries."""
+        lines, _ = self.run_script({"multimacd", "rfd", "HMIPServer"}, mmd_fails=5)
+        self.assertEqual(lines.count("S60multimacd restart"), 2)
+        self.assertTrue(any("still missing" in line for line in lines))
+        self.assertIn("S61rfd start", lines)
+        self.assertIn("S62HMServer start", lines)
+        self.assertIn("monit monitor rfdDevice", lines)
+
+    def test_monitoring_is_resumed_if_ended_early(self):
+        """A signal in the middle of the restart does not leave monit off."""
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
+                                        kill_on_stop=True, returncode=1)
+        actions = self.actions(lines)
+        stop = actions.index("S62HMServer stop")
+        self.assertNotIn("S61rfd start", actions)
+        self.assertCountEqual(actions[stop + 1:], [
+            "monit monitor HMIPServer",
+            "monit monitor HMIPServerDevice",
+            "monit monitor rfd",
+            "monit monitor rfdDevice",
+            "monit monitor multimacd",
+        ])
         self.assertFalse(locked)
 
     def test_monitrc_uses_the_script(self):
