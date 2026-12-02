@@ -84,10 +84,11 @@ monitor() {
 
 # resume monitoring of a daemon and of its stale device check
 resume() {
-  monitor "${1}"
+  monitor "${1}" || return 1
   case "${1}" in
-    rfd|HMIPServer) monitor "${1}Device" ;;
+    rfd|HMIPServer) monitor "${1}Device" || return 1 ;;
   esac
+  return 0
 }
 
 # the daemons not monitored by monit at the moment
@@ -169,12 +170,19 @@ fi
 
 # monitoring a check also monitors the services it depends on, but not the
 # other way round: resume the stale device checks explicitly
+# keep the daemons monit refused to monitor again for one more try by the
+# EXIT trap and report the failure
+FAILED=""
 for service in multimacd rfd HMIPServer; do
   case " ${UNMONITORED} " in
-    *" ${service} "*) resume "${service}" ;;
+    *" ${service} "*) resume "${service}" || FAILED="${FAILED} ${service}" ;;
   esac
 done
-UNMONITORED=""
+UNMONITORED=${FAILED}
 
+if [ -n "${FAILED}" ]; then
+  log "RF stack restarted (${REASON}), but monit did not resume monitoring of${FAILED}"
+  exit 1
+fi
 log "RF stack restarted (${REASON})"
 exit 0

@@ -27,7 +27,10 @@ FAKE_MONIT = """#!/bin/sh
 echo "monit $*" >>"$CALLS"
 case "$1" in
   unmonitor) echo 0 >"$STATE/$2" ;;
-  monitor) rm -f "$STATE/$2" ;;
+  monitor)
+    rm -f "$STATE/$2"
+    if [ "$2" = "$MONITOR_FAILS" ]; then exit 1; fi
+    ;;
   status)
     if [ -f "$STATE/$2" ] && [ -z "$NEVER_UNMONITOR" ]; then
       n=$(cat "$STATE/$2")
@@ -71,7 +74,7 @@ exit 0
 
 class RFStackRestartTest(unittest.TestCase):
     def run_script(self, running, lock_pid=None, never_unmonitor=False, mmd_fails=0,
-                   kill_on_stop=False, returncode=0):
+                   kill_on_stop=False, monitor_fails="", returncode=0):
         """Run the real script; running lists the daemons with a live pid."""
         with tempfile.TemporaryDirectory(prefix="rf-stack-") as temp:
             root = Path(temp)
@@ -133,6 +136,7 @@ class RFStackRestartTest(unittest.TestCase):
                 env["NEVER_UNMONITOR"] = "1"
             if kill_on_stop:
                 env["KILL_ON_STOP"] = "1"
+            env["MONITOR_FAILS"] = monitor_fails
             result = subprocess.run([*SHELL, str(script), "HB-RF-ETH session reset"],
                                     capture_output=True, text=True, timeout=20, env=env)
             self.assertEqual(result.returncode, returncode, result.stderr)
@@ -276,6 +280,15 @@ class RFStackRestartTest(unittest.TestCase):
             "monit monitor rfdDevice",
             "monit monitor multimacd",
         ])
+        self.assertFalse(locked)
+
+    def test_reports_if_monitoring_is_not_resumed(self):
+        """A failed monit monitor is tried once more and fails the script."""
+        lines, locked = self.run_script({"multimacd"}, monitor_fails="multimacd",
+                                        returncode=1)
+        self.assertEqual(lines.count("monit monitor multimacd"), 2)
+        self.assertTrue(any("did not resume monitoring of multimacd" in line
+                            for line in lines))
         self.assertFalse(locked)
 
     def test_monitrc_uses_the_script(self):
