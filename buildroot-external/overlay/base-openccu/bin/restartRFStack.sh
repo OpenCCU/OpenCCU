@@ -68,11 +68,16 @@ wait_unmonitored() {
   return 1
 }
 
+# returns 0 if the devices of multimacd exist
+devices_present() {
+  [ -c "${DEVDIR}/mmd_bidcos" ] && [ -c "${DEVDIR}/mmd_hmip" ]
+}
+
 # wait until the devices of multimacd exist
 wait_devices() {
   local i=0
   while [ ${i} -lt ${TIMEOUT} ]; do
-    if [ -c "${DEVDIR}/mmd_bidcos" ] && [ -c "${DEVDIR}/mmd_hmip" ]; then
+    if devices_present; then
       return 0
     fi
     sleep 1
@@ -96,11 +101,32 @@ resume() {
 
 # the daemons not monitored by monit at the moment
 UNMONITORED=""
+# set to 1 once multimacd is restarted
+MULTIMACD_RESTARTED=0
+
+# Without the devices of multimacd, starting rfd would disable its RF
+# interface in rfd.conf and nothing would start it again once the devices
+# appear: leave rfd and HMIPServer stopped and unmonitored, keep monit
+# watching multimacd and ask for a reboot, which sets up the RF stack again.
+without_devices() {
+  log "/dev/mmd_bidcos or /dev/mmd_hmip missing, rfd and HMIPServer not started (${REASON})"
+  "${TRIGGERALARM}" "RF stack: radio module devices missing after restart (${REASON}), reboot required" "WatchDog: rf-stack-restart" true
+  case " ${UNMONITORED} " in
+    *" multimacd "*) UNMONITORED="multimacd" ;;
+    *) UNMONITORED="" ;;
+  esac
+}
 
 # shellcheck disable=SC2329,SC2317 # only called from the EXIT trap
 cleanup() {
   local service
-  # ended early: never leave the RF stack without the monit watchdog
+  # ended early: never leave the RF stack without the monit watchdog, but do
+  # not let monit start rfd and HMIPServer while multimacd lacks its devices
+  if [ "${MULTIMACD_RESTARTED}" -eq 1 ] && ! devices_present; then
+    case " ${UNMONITORED} " in
+      *" rfd "*|*" HMIPServer "*) without_devices ;;
+    esac
+  fi
   for service in ${UNMONITORED}; do
     resume "${service}"
   done
@@ -159,19 +185,14 @@ done
 [ ${HMIPSERVER} -eq 1 ] && "${INITD}/S62HMServer" stop
 [ ${RFD} -eq 1 ] && "${INITD}/S61rfd" stop
 if [ ${MULTIMACD} -eq 1 ]; then
+  MULTIMACD_RESTARTED=1
   "${INITD}/S60multimacd" restart
   # S60multimacd gives up after a while; try once more
   if ! wait_devices; then
     log "/dev/mmd_bidcos or /dev/mmd_hmip missing after restarting multimacd, retrying"
     "${INITD}/S60multimacd" restart
     if ! wait_devices; then
-      # starting rfd now would disable its RF interface in rfd.conf and nothing
-      # would start it again once the devices appear: leave rfd and HMIPServer
-      # stopped and unmonitored, keep monit watching multimacd and ask for a
-      # reboot, which sets up the whole RF stack again
-      log "/dev/mmd_bidcos or /dev/mmd_hmip still missing, rfd and HMIPServer not started (${REASON})"
-      "${TRIGGERALARM}" "RF stack: radio module devices missing after restart (${REASON}), reboot required" "WatchDog: rf-stack-restart" true
-      UNMONITORED="multimacd"
+      without_devices
       exit 1
     fi
   fi

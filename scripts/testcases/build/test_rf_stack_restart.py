@@ -51,7 +51,8 @@ SHELL = ["busybox", "sh"] if shutil.which("busybox") else ["sh"]
 
 # init scripts: record their calls; a multimacd restart removes the
 # /dev/mmd_* devices and creates new ones unless MMD_FAILS restarts are still
-# to fail; stopping HMIPServer sends SIGTERM to the script if KILL_ON_STOP is set
+# to fail; stopping HMIPServer, or with KILL_ON_MMD restarting multimacd, sends
+# SIGTERM to the script if KILL_ON_STOP is set
 FAKE_INIT = """#!/bin/sh
 echo "$(basename "$0") $*" >>"$CALLS"
 case "$(basename "$0") $1" in
@@ -63,9 +64,10 @@ case "$(basename "$0") $1" in
     if [ "$n" -gt "${MMD_FAILS:-0}" ]; then
       touch "$DEVDIR/mmd_bidcos" "$DEVDIR/mmd_hmip"
     fi
+    if [ -n "$KILL_ON_MMD" ]; then kill -TERM "$PPID"; fi
     ;;
   "S62HMServer stop")
-    [ -n "$KILL_ON_STOP" ] && kill -TERM "$PPID"
+    if [ -n "$KILL_ON_STOP" ] && [ -z "$KILL_ON_MMD" ]; then kill -TERM "$PPID"; fi
     ;;
 esac
 exit 0
@@ -74,7 +76,8 @@ exit 0
 
 class RFStackRestartTest(unittest.TestCase):
     def run_script(self, running, lock_pid=None, never_unmonitor=False, mmd_fails=0,
-                   kill_on_stop=False, monitor_fails="", returncode=0):
+                   kill_on_stop=False, kill_on_mmd=False, monitor_fails="",
+                   returncode=0):
         """Run the real script; running lists the daemons with a live pid."""
         with tempfile.TemporaryDirectory(prefix="rf-stack-") as temp:
             root = Path(temp)
@@ -140,6 +143,8 @@ class RFStackRestartTest(unittest.TestCase):
             if kill_on_stop:
                 env["KILL_ON_STOP"] = "1"
             env["MONITOR_FAILS"] = monitor_fails
+            if kill_on_mmd:
+                env["KILL_ON_MMD"] = "1"
             result = subprocess.run([*SHELL, str(script), "HB-RF-ETH session reset"],
                                     capture_output=True, text=True, timeout=20, env=env)
             self.assertEqual(result.returncode, returncode, result.stderr)
@@ -266,7 +271,7 @@ class RFStackRestartTest(unittest.TestCase):
                                         returncode=1)
         actions = self.actions(lines)
         self.assertEqual(lines.count("S60multimacd restart"), 2)
-        self.assertTrue(any("still missing" in line for line in lines))
+        self.assertTrue(any("rfd and HMIPServer not started" in line for line in lines))
         self.assertNotIn("S61rfd start", actions)
         self.assertNotIn("S62HMServer start", actions)
         alarms = [line for line in actions if line.startswith("triggerAlarm")]
@@ -302,6 +307,32 @@ class RFStackRestartTest(unittest.TestCase):
         self.assertTrue(any("did not resume monitoring of multimacd" in line
                             for line in lines))
         self.assertFalse(locked)
+
+    def test_ended_early_without_devices_keeps_rfd_stopped(self):
+        """A signal while multimacd lacks its devices does not let monit start rfd."""
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"}, mmd_fails=5,
+                                        kill_on_mmd=True, returncode=1)
+        actions = self.actions(lines)
+        self.assertNotIn("S61rfd start", actions)
+        monitored = [line for line in actions if line.startswith("monit monitor")]
+        self.assertEqual(monitored, ["monit monitor multimacd"])
+        self.assertEqual(len([line for line in actions if line.startswith("triggerAlarm")]), 1)
+        self.assertFalse(locked)
+
+    def test_ended_early_with_devices_resumes_everything(self):
+        """A signal after multimacd created its devices resumes all monitoring."""
+        lines, _ = self.run_script({"multimacd", "rfd", "HMIPServer"},
+                                   kill_on_mmd=True, returncode=1)
+        actions = self.actions(lines)
+        self.assertNotIn("S61rfd start", actions)
+        self.assertFalse(any(line.startswith("triggerAlarm") for line in actions))
+        self.assertCountEqual([line for line in actions if line.startswith("monit monitor")], [
+            "monit monitor HMIPServer",
+            "monit monitor HMIPServerDevice",
+            "monit monitor rfd",
+            "monit monitor rfdDevice",
+            "monit monitor multimacd",
+        ])
 
     def test_monitrc_uses_the_script(self):
         """All monitrc variants restart the whole stack after a session reset."""
