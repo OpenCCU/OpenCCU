@@ -35,6 +35,8 @@ INITD=/etc/init.d
 RUNDIR=/var/run
 DEVDIR=/dev
 LOCK=/var/run/restartRFStack.lock
+INITLOCK=/var/run/restartRFStack.init.lock
+# flock of util-linux (BusyBox's applet lacks -o)
 FLOCK=flock
 # seconds to wait for monit to unmonitor a service and for the devices of
 # multimacd to appear
@@ -91,10 +93,12 @@ monitor() {
   ${MONIT} monitor "${1}" >/dev/null 2>&1
 }
 
-# run an init script without the fd of the lock, so that the daemons it
-# starts do not hold the lock
+# Run an init script without the fd of the lock, so that the daemons it
+# starts do not hold the lock. flock holds the init lock while the init script
+# runs, also if this script is killed in the meantime; with -o the init script
+# (and the daemons it starts) do not get its fd either.
 initd() {
-  "${INITD}/${1}" "${2}" 9>&-
+  ${FLOCK} -o "${INITLOCK}" "${INITD}/${1}" "${2}" 9>&-
 }
 
 # resume monitoring of a daemon and of its stale device check
@@ -146,6 +150,12 @@ cleanup() {
 # inherit fd 9, as they would keep holding the lock (see initd()).
 exec 9>"${LOCK}" || exit 0
 ${FLOCK} -n 9 || exit 0
+# an init script started by a run that was killed may still be running: wait
+# until it has finished before looking at the daemons
+if ! ${FLOCK} -w "${TIMEOUT}" "${INITLOCK}" true 9>&-; then
+  log "an init script of an earlier restart is still running, trying again with the next check"
+  exit 0
+fi
 trap cleanup EXIT
 # dash and BusyBox ash do not run the EXIT trap on a fatal signal
 trap 'exit 1' HUP INT TERM

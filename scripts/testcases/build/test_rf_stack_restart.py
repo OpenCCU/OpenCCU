@@ -54,14 +54,20 @@ SHELL = ["busybox", "sh"] if shutil.which("busybox") else ["sh"]
 # flock of util-linux, as in the image
 FLOCK = shutil.which("flock") or "flock"
 
-# init scripts: record their calls (and if they got the fd of the lock); a
-# multimacd restart removes the
-# /dev/mmd_* devices and creates new ones unless MMD_FAILS restarts are still
-# to fail; stopping HMIPServer, or with KILL_ON_MMD restarting multimacd, sends
-# SIGTERM to the script if KILL_ON_STOP is set
+# init scripts: record their calls (and if they got the fd of a lock); a
+# multimacd restart removes the /dev/mmd_* devices and creates new ones unless
+# MMD_FAILS restarts are still to fail. They are run by flock, so the script
+# is their grandparent: stopping HMIPServer sends SIGTERM (KILL_ON_STOP, or
+# KILL_ON_MMD when restarting multimacd) or SIGKILL (KILL9_ON_STOP) to it.
+# With ORPHAN_ON_MMD, the first multimacd restart kills the script, starts a
+# second run ($RERUN) and goes on for a second as an orphaned init script.
 FAKE_INIT = """#!/bin/sh
 echo "$(basename "$0") $*" >>"$CALLS"
 if [ -e "/proc/$$/fd/9" ]; then echo "fd9 $(basename "$0")" >>"$CALLS"; fi
+if ls -l "/proc/$$/fd/" 2>/dev/null | grep -q 'init.lock'; then
+  echo "initlock $(basename "$0")" >>"$CALLS"
+fi
+script=$(cut -d' ' -f4 "/proc/$PPID/stat")
 case "$(basename "$0") $1" in
   "S60multimacd restart")
     rm -f "$DEVDIR/mmd_bidcos" "$DEVDIR/mmd_hmip"
@@ -71,11 +77,18 @@ case "$(basename "$0") $1" in
     if [ "$n" -gt "${MMD_FAILS:-0}" ]; then
       touch "$DEVDIR/mmd_bidcos" "$DEVDIR/mmd_hmip"
     fi
-    if [ -n "$KILL_ON_MMD" ]; then kill -TERM "$PPID"; fi
+    if [ -n "$KILL_ON_MMD" ]; then kill -TERM "$script"; fi
+    if [ -n "$ORPHAN_ON_MMD" ] && [ ! -e "$STATE/orphan" ]; then
+      touch "$STATE/orphan"
+      kill -KILL "$script"
+      $RERUN &
+      /bin/sleep 1
+      echo "S60multimacd done" >>"$CALLS"
+    fi
     ;;
   "S62HMServer stop")
-    if [ -n "$KILL_ON_STOP" ] && [ -z "$KILL_ON_MMD" ]; then kill -TERM "$PPID"; fi
-    if [ -n "$KILL9_ON_STOP" ]; then kill -KILL "$PPID"; fi
+    if [ -n "$KILL_ON_STOP" ] && [ -z "$KILL_ON_MMD" ]; then kill -TERM "$script"; fi
+    if [ -n "$KILL9_ON_STOP" ]; then kill -KILL "$script"; fi
     ;;
 esac
 exit 0
@@ -85,8 +98,8 @@ exit 0
 class RFStackRestartTest(unittest.TestCase):
     def run_script(self, running, hold_lock=False, kill9_on_stop=False, never_unmonitor=False,
                    mmd_fails=0,
-                   kill_on_stop=False, kill_on_mmd=False, monitor_fails="",
-                   returncode=0):
+                   kill_on_stop=False, kill_on_mmd=False, orphan_on_mmd=False,
+                   monitor_fails="", returncode=0):
         """Run the real script; running lists the daemons with a live pid."""
         with tempfile.TemporaryDirectory(prefix="rf-stack-") as temp:
             root = Path(temp)
@@ -129,6 +142,8 @@ class RFStackRestartTest(unittest.TestCase):
                              ("INITD=/etc/init.d", f"INITD={initd}"),
                              ("RUNDIR=/var/run", f"RUNDIR={rundir}"),
                              ("LOCK=/var/run/restartRFStack.lock", f"LOCK={lock}"),
+                             ("INITLOCK=/var/run/restartRFStack.init.lock",
+                              f"INITLOCK={rundir / 'restartRFStack.init.lock'}"),
                              ("FLOCK=flock", f"FLOCK={FLOCK}"),
                              ("DEVDIR=/dev", f"DEVDIR={devdir}"),
                              # the fake devices are plain files
@@ -154,6 +169,9 @@ class RFStackRestartTest(unittest.TestCase):
                 env["KILL_ON_MMD"] = "1"
             if kill9_on_stop:
                 env["KILL9_ON_STOP"] = "1"
+            if orphan_on_mmd:
+                env["ORPHAN_ON_MMD"] = "1"
+                env["RERUN"] = " ".join([*SHELL, str(script), "second-run"])
             with contextlib.ExitStack() as stack:
                 if hold_lock:
                     held = stack.enter_context(open(lock, "w"))
@@ -262,11 +280,23 @@ class RFStackRestartTest(unittest.TestCase):
         lines, held = self.run_script({"multimacd", "rfd", "HMIPServer"})
         self.assertIn("S60multimacd restart", lines)
 
+    def test_waits_for_an_orphaned_init_script(self):
+        """A run waits until the init script of a killed run has finished."""
+        lines, held = self.run_script({"multimacd", "rfd", "HMIPServer"},
+                                      orphan_on_mmd=True, returncode=-9)
+        done = lines.index("S60multimacd done")
+        unmonitors = [i for i, line in enumerate(lines)
+                      if line == "monit unmonitor HMIPServer"]
+        self.assertEqual(len(unmonitors), 2)
+        self.assertLess(done, unmonitors[1])
+        self.assertTrue(lines[-1].endswith("RF stack restarted (second-run)"))
+        self.assertFalse(held)
+
     def test_init_scripts_do_not_inherit_the_lock(self):
         """The daemons started by the init scripts must not keep the lock."""
         lines, held = self.run_script({"multimacd", "rfd", "HMIPServer"})
         self.assertIn("S62HMServer start", lines)
-        self.assertFalse(any(line.startswith("fd9") for line in lines))
+        self.assertFalse(any(line.startswith(("fd9", "initlock")) for line in lines))
         self.assertFalse(held)
 
     def test_image_has_flock(self):
