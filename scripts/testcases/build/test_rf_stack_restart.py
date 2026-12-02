@@ -84,7 +84,7 @@ class RFStackRestartTest(unittest.TestCase):
             initd.mkdir()
             rundir = root / "run"
             rundir.mkdir()
-            lockdir = rundir / "restartRFStack.lock"
+            lock = rundir / "restartRFStack.lock"
             devdir = root / "dev"
             devdir.mkdir()
 
@@ -107,14 +107,13 @@ class RFStackRestartTest(unittest.TestCase):
                 (rundir / f"{name}.pid").write_text(f"{pid}\n")
 
             if lock_pid is not None:
-                lockdir.mkdir()
-                (lockdir / "pid").write_text(f"{lock_pid}\n")
+                lock.symlink_to(str(lock_pid))
 
             source = SCRIPT.read_text()
             for old, new in (("MONIT=/usr/bin/monit", f"MONIT={bindir / 'monit'}"),
                              ("INITD=/etc/init.d", f"INITD={initd}"),
                              ("RUNDIR=/var/run", f"RUNDIR={rundir}"),
-                             ("LOCKDIR=/var/run/restartRFStack.lock", f"LOCKDIR={lockdir}"),
+                             ("LOCK=/var/run/restartRFStack.lock", f"LOCK={lock}"),
                              ("DEVDIR=/dev", f"DEVDIR={devdir}"),
                              # the fake devices are plain files
                              ('[ -c "${DEVDIR}/', '[ -e "${DEVDIR}/'),
@@ -138,7 +137,7 @@ class RFStackRestartTest(unittest.TestCase):
                                     capture_output=True, text=True, timeout=20, env=env)
             self.assertEqual(result.returncode, returncode, result.stderr)
             lines = calls.read_text().splitlines() if calls.exists() else []
-            return lines, lockdir.exists()
+            return lines, lock.is_symlink()
 
     @staticmethod
     def actions(lines):
@@ -222,12 +221,21 @@ class RFStackRestartTest(unittest.TestCase):
         self.assertIn("S60multimacd restart", lines)
         self.assertFalse(locked)
 
-    def test_continues_if_monit_does_not_answer(self):
-        """The restart is not blocked forever if monit keeps monitoring."""
+    def test_gives_up_if_monit_keeps_monitoring(self):
+        """No daemon is stopped while monit could still start it again."""
         lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
-                                        never_unmonitor=True)
-        self.assertIn("S60multimacd restart", lines)
+                                        never_unmonitor=True, returncode=1)
+        actions = self.actions(lines)
+        self.assertFalse(any(line.startswith("S6") for line in actions))
         self.assertTrue(any("did not stop monitoring" in line for line in lines))
+        self.assertTrue(any("trying again with the next check" in line for line in lines))
+        self.assertCountEqual(actions[3:], [
+            "monit monitor HMIPServer",
+            "monit monitor HMIPServerDevice",
+            "monit monitor rfd",
+            "monit monitor rfdDevice",
+            "monit monitor multimacd",
+        ])
         self.assertFalse(locked)
 
     def test_waits_for_the_devices_of_multimacd(self):

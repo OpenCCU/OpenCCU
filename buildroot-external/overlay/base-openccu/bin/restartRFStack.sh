@@ -31,7 +31,7 @@ MONIT=/usr/bin/monit
 INITD=/etc/init.d
 RUNDIR=/var/run
 DEVDIR=/dev
-LOCKDIR=/var/run/restartRFStack.lock
+LOCK=/var/run/restartRFStack.lock
 # seconds to wait for monit to unmonitor a service and for the devices of
 # multimacd to appear
 TIMEOUT=60
@@ -62,6 +62,7 @@ wait_unmonitored() {
     i=$((i + 1))
   done
   log "monit did not stop monitoring ${1} within ${TIMEOUT}s"
+  return 1
 }
 
 # wait until the devices of multimacd exist
@@ -99,21 +100,21 @@ cleanup() {
   for service in ${UNMONITORED}; do
     resume "${service}"
   done
-  rm -rf "${LOCKDIR}"
+  rm -f "${LOCK}"
 }
 
 # only one restart at a time: monit repeats the check while the session of
-# the HB-RF-ETH is still flagged as lost
-if ! mkdir "${LOCKDIR}" 2>/dev/null; then
-  lockpid=$(cat "${LOCKDIR}/pid" 2>/dev/null)
+# the HB-RF-ETH is still flagged as lost. The lock is a symlink to the pid of
+# its owner, so the lock and its owner are created in one atomic step.
+if ! ln -s "$$" "${LOCK}" 2>/dev/null; then
+  lockpid=$(readlink "${LOCK}" 2>/dev/null)
   if [ -n "${lockpid}" ] && kill -0 "${lockpid}" 2>/dev/null; then
     exit 0
   fi
   # a lock left behind by a restart that did not finish
-  rm -rf "${LOCKDIR}"
-  mkdir "${LOCKDIR}" 2>/dev/null || exit 0
+  rm -f "${LOCK}"
+  ln -s "$$" "${LOCK}" 2>/dev/null || exit 0
 fi
-echo $$ >"${LOCKDIR}/pid"
 trap cleanup EXIT
 # dash and BusyBox ash do not run the EXIT trap on a fatal signal
 trap 'exit 1' HUP INT TERM
@@ -142,8 +143,13 @@ for service in ${SERVICES}; do
   UNMONITORED="${UNMONITORED} ${service}"
   ${MONIT} unmonitor "${service}" >/dev/null 2>&1
 done
+# a daemon still monitored could be started again by monit before the new
+# /dev/mmd_* devices exist: give up and leave it to the next run of the check
 for service in ${SERVICES}; do
-  wait_unmonitored "${service}"
+  if ! wait_unmonitored "${service}"; then
+    log "RF stack not restarted (${REASON}), trying again with the next check"
+    exit 1
+  fi
 done
 
 [ ${HMIPSERVER} -eq 1 ] && "${INITD}/S62HMServer" stop
