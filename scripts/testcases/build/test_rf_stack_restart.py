@@ -75,7 +75,8 @@ exit 0
 
 
 class RFStackRestartTest(unittest.TestCase):
-    def run_script(self, running, lock_pid=None, never_unmonitor=False, mmd_fails=0,
+    def run_script(self, running, lock_pid=None, takeover_pid=None, never_unmonitor=False,
+                   mmd_fails=0,
                    kill_on_stop=False, kill_on_mmd=False, monitor_fails="",
                    returncode=0):
         """Run the real script; running lists the daemons with a live pid."""
@@ -115,6 +116,9 @@ class RFStackRestartTest(unittest.TestCase):
 
             if lock_pid is not None:
                 lock.symlink_to(str(lock_pid))
+            takeover = rundir / "restartRFStack.lock.takeover"
+            if takeover_pid is not None:
+                takeover.symlink_to(str(takeover_pid))
 
             source = SCRIPT.read_text()
             for old, new in (("MONIT=/usr/bin/monit", f"MONIT={bindir / 'monit'}"),
@@ -149,6 +153,8 @@ class RFStackRestartTest(unittest.TestCase):
                                     capture_output=True, text=True, timeout=20, env=env)
             self.assertEqual(result.returncode, returncode, result.stderr)
             lines = calls.read_text().splitlines() if calls.exists() else []
+            self.takeover_left = takeover.is_symlink()
+            self.lock_owner = os.readlink(lock) if lock.is_symlink() else None
             return lines, lock.is_symlink()
 
     @staticmethod
@@ -232,6 +238,24 @@ class RFStackRestartTest(unittest.TestCase):
                                         lock_pid=DEAD_PID)
         self.assertIn("S60multimacd restart", lines)
         self.assertFalse(locked)
+        self.assertFalse(self.takeover_left)
+
+    def test_stale_lock_taken_over_by_another_run(self):
+        """A run finding a stale lock being taken over leaves both locks alone."""
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
+                                        lock_pid=DEAD_PID, takeover_pid=os.getpid())
+        self.assertEqual(lines, [])
+        self.assertTrue(locked)
+        self.assertEqual(self.lock_owner, str(DEAD_PID))
+        self.assertTrue(self.takeover_left)
+
+    def test_takeover_lock_left_behind_is_removed(self):
+        """A takeover lock of a run that did not finish is removed for the next run."""
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
+                                        lock_pid=DEAD_PID, takeover_pid=DEAD_PID)
+        self.assertEqual(lines, [])
+        self.assertFalse(self.takeover_left)
+        self.assertTrue(locked)
 
     def test_gives_up_if_monit_keeps_monitoring(self):
         """No daemon is stopped while monit could still start it again."""

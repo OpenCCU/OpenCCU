@@ -133,18 +133,41 @@ cleanup() {
   rm -f "${LOCK}"
 }
 
-# only one restart at a time: monit repeats the check while the session of
+# returns 0 if the pid a lock symlink points to is a running process
+lock_alive() {
+  local pid
+  pid=$(readlink "${1}" 2>/dev/null)
+  [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null
+}
+
+# Only one restart at a time: monit repeats the check while the session of
 # the HB-RF-ETH is still flagged as lost. The lock is a symlink to the pid of
-# its owner, so the lock and its owner are created in one atomic step.
-if ! ln -s "$$" "${LOCK}" 2>/dev/null; then
-  lockpid=$(readlink "${LOCK}" 2>/dev/null)
-  if [ -n "${lockpid}" ] && kill -0 "${lockpid}" 2>/dev/null; then
-    exit 0
+# its owner, so the lock and its owner are created in one atomic step. A lock
+# left behind by a restart that did not finish is taken over under a second
+# lock, so that two runs finding the same stale lock cannot both remove it and
+# one of them the lock the other one just took.
+acquire_lock() {
+  local owner rc
+  ln -s "$$" "${LOCK}" 2>/dev/null && return 0
+  lock_alive "${LOCK}" && return 1
+  owner=$(readlink "${LOCK}" 2>/dev/null)
+  if ! ln -s "$$" "${LOCK}.takeover" 2>/dev/null; then
+    # another run takes it over; remove a takeover lock left behind, the next
+    # run of the check takes over then
+    lock_alive "${LOCK}.takeover" || rm -f "${LOCK}.takeover"
+    return 1
   fi
-  # a lock left behind by a restart that did not finish
-  rm -f "${LOCK}"
-  ln -s "$$" "${LOCK}" 2>/dev/null || exit 0
-fi
+  # remove the stale lock only if no other run took it over in the meantime
+  if [ "$(readlink "${LOCK}" 2>/dev/null)" = "${owner}" ]; then
+    rm -f "${LOCK}"
+  fi
+  ln -s "$$" "${LOCK}" 2>/dev/null
+  rc=$?
+  rm -f "${LOCK}.takeover"
+  return ${rc}
+}
+
+acquire_lock || exit 0
 trap cleanup EXIT
 # dash and BusyBox ash do not run the EXIT trap on a fatal signal
 trap 'exit 1' HUP INT TERM
