@@ -51,8 +51,7 @@ DEAD_PID = 2 ** 22 + 1
 
 # the shell of the image is BusyBox ash; fall back to sh where it is missing
 SHELL = ["busybox", "sh"] if shutil.which("busybox") else ["sh"]
-# the image has the BusyBox applet; use flock from util-linux where BusyBox
-# lacks it
+# flock of util-linux, as in the image
 FLOCK = shutil.which("flock") or "flock"
 
 # init scripts: record their calls (and if they got the fd of the lock); a
@@ -270,10 +269,10 @@ class RFStackRestartTest(unittest.TestCase):
         self.assertFalse(any(line.startswith("fd9") for line in lines))
         self.assertFalse(held)
 
-    def test_busybox_has_flock(self):
-        """The image provides flock for the lock."""
-        config = (ROOT / "buildroot-external/Busybox.config").read_text()
-        self.assertIn("\nCONFIG_FLOCK=y\n", config)
+    def test_image_has_flock(self):
+        """The image provides flock (/usr/bin/flock of util-linux) for the lock."""
+        config = (ROOT / "buildroot-external/Buildroot.config").read_text()
+        self.assertIn("\nBR2_PACKAGE_UTIL_LINUX_BINARIES=y\n", config)
 
     def test_gives_up_if_monit_keeps_monitoring(self):
         """No daemon is stopped while monit could still start it again."""
