@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Exercise restartRFStack.sh with a simulated monit and simulated init scripts.
+
+After a session reset of the HB-RF-ETH, monit has to restart multimacd, rfd and
+HMIPServer in one go (OpenCCU/OpenCCU#4774): restarting only multimacd left rfd
+and HMIPServer with the removed /dev/mmd_* devices until the stale device checks
+restarted them, and rfd set UNREACH for the devices it failed to reach meanwhile.
+"""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+OVERLAY = ROOT / "buildroot-external/overlay"
+SCRIPT = OVERLAY / "base-openccu/bin/restartRFStack.sh"
+MONITRCS = [OVERLAY / variant / "etc/monitrc"
+            for variant in ("base-openccu", "base-openccu_lxc", "base-openccu_oci")]
+
+# monit: records its calls, reports a service as unmonitored from the second
+# status query after an unmonitor request on (monit handles it in its next
+# cycle), or never if NEVER_UNMONITOR is set
+FAKE_MONIT = """#!/bin/sh
+echo "monit $*" >>"$CALLS"
+case "$1" in
+  unmonitor) echo 0 >"$STATE/$2" ;;
+  monitor) rm -f "$STATE/$2" ;;
+  status)
+    if [ -f "$STATE/$2" ] && [ -z "$NEVER_UNMONITOR" ]; then
+      n=$(cat "$STATE/$2")
+      if [ "$n" -ge 1 ]; then
+        printf "Process '%s'\\n  monitoring status            Not monitored\\n" "$2"
+        exit 0
+      fi
+      echo $((n + 1)) >"$STATE/$2"
+    fi
+    printf "Process '%s'\\n  monitoring status            Monitored\\n" "$2"
+    ;;
+esac
+"""
+
+DEAD_PID = 2 ** 22 + 1
+# the shell of the image is BusyBox ash; fall back to sh where it is missing
+SHELL = ["busybox", "sh"] if shutil.which("busybox") else ["sh"]
+
+FAKE_INIT = """#!/bin/sh
+echo "$(basename "$0") $*" >>"$CALLS"
+"""
+
+
+class RFStackRestartTest(unittest.TestCase):
+    def run_script(self, running, lock_pid=None, never_unmonitor=False):
+        """Run the real script; running lists the daemons with a live pid."""
+        with tempfile.TemporaryDirectory(prefix="rf-stack-") as temp:
+            root = Path(temp)
+            calls = root / "calls"
+            state = root / "state"
+            state.mkdir()
+            bindir = root / "bin"
+            bindir.mkdir()
+            initd = root / "init.d"
+            initd.mkdir()
+            rundir = root / "run"
+            rundir.mkdir()
+            lockdir = rundir / "restartRFStack.lock"
+
+            for name, text in (("monit", FAKE_MONIT),
+                               ("logger", 'echo "logger $*" >>"$CALLS"\n'),
+                               ("sleep", ":\n")):
+                path = bindir / name
+                path.write_text(text if text.startswith("#!") else "#!/bin/sh\n" + text)
+                path.chmod(0o755)
+            for name in ("S60multimacd", "S61rfd", "S62HMServer"):
+                path = initd / name
+                path.write_text(FAKE_INIT)
+                path.chmod(0o755)
+
+            # a live pid (this test) for running daemons, otherwise one above
+            # the largest possible pid_max
+            dead_pid = DEAD_PID
+            for name in ("multimacd", "rfd", "HMIPServer"):
+                pid = os.getpid() if name in running else dead_pid
+                (rundir / f"{name}.pid").write_text(f"{pid}\n")
+
+            if lock_pid is not None:
+                lockdir.mkdir()
+                (lockdir / "pid").write_text(f"{lock_pid}\n")
+
+            source = SCRIPT.read_text()
+            for old, new in (("MONIT=/usr/bin/monit", f"MONIT={bindir / 'monit'}"),
+                             ("INITD=/etc/init.d", f"INITD={initd}"),
+                             ("RUNDIR=/var/run", f"RUNDIR={rundir}"),
+                             ("LOCKDIR=/var/run/restartRFStack.lock", f"LOCKDIR={lockdir}"),
+                             ("TIMEOUT=60", "TIMEOUT=3")):
+                self.assertIn(old, source)
+                source = source.replace(old, new)
+            script = root / "restartRFStack.sh"
+            script.write_text(source)
+
+            env = dict(os.environ, CALLS=str(calls), STATE=str(state),
+                       PATH=f"{bindir}:{os.environ['PATH']}")
+            if never_unmonitor:
+                env["NEVER_UNMONITOR"] = "1"
+            subprocess.run([*SHELL, str(script), "HB-RF-ETH session reset"], check=True,
+                           capture_output=True, text=True, timeout=20, env=env)
+            lines = calls.read_text().splitlines() if calls.exists() else []
+            return lines, lockdir.exists()
+
+    @staticmethod
+    def actions(lines):
+        """The calls that change something, without the status queries and logs."""
+        return [line for line in lines
+                if not line.startswith(("monit status", "logger"))]
+
+    def test_restarts_whole_stack_in_order(self):
+        """multimacd is restarted while rfd and HMIPServer are stopped."""
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"})
+        self.assertEqual(self.actions(lines), [
+            "monit unmonitor HMIPServer",
+            "monit unmonitor rfd",
+            "monit unmonitor multimacd",
+            "S62HMServer stop",
+            "S61rfd stop",
+            "S60multimacd restart",
+            "S61rfd start",
+            "S62HMServer start",
+            "monit monitor multimacd",
+            "monit monitor rfd",
+            "monit monitor rfdDevice",
+            "monit monitor HMIPServer",
+            "monit monitor HMIPServerDevice",
+        ])
+        self.assertFalse(locked)
+        self.assertTrue(any("restarting the RF stack (HB-RF-ETH session reset)" in line
+                            for line in lines))
+
+    def test_waits_for_monit_before_stopping(self):
+        """No daemon is stopped before monit has stopped monitoring all of them."""
+        lines, _ = self.run_script({"multimacd", "rfd", "HMIPServer"})
+        first_stop = lines.index("S62HMServer stop")
+        for service in ("HMIPServer", "rfd", "multimacd"):
+            with self.subTest(service=service):
+                self.assertIn(f"monit status {service}", lines[:first_stop])
+                self.assertEqual(
+                    sum(1 for line in lines[:first_stop] if line == f"monit status {service}"), 2)
+
+    def test_without_multimacd(self):
+        """Without multimacd, rfd and HMIPServer are restarted directly."""
+        lines, _ = self.run_script({"rfd", "HMIPServer"})
+        actions = self.actions(lines)
+        self.assertEqual(actions, [
+            "monit unmonitor HMIPServer",
+            "monit unmonitor rfd",
+            "S62HMServer stop",
+            "S61rfd stop",
+            "S61rfd start",
+            "S62HMServer start",
+            "monit monitor rfd",
+            "monit monitor rfdDevice",
+            "monit monitor HMIPServer",
+            "monit monitor HMIPServerDevice",
+        ])
+        self.assertFalse(any("multimacd" in line for line in actions))
+
+    def test_daemons_not_running_stay_untouched(self):
+        """A disabled rfd (e.g. HmIP only) is neither started nor monitored."""
+        lines, _ = self.run_script({"multimacd", "HMIPServer"})
+        self.assertFalse(any(re.search(r"\brfd", line) for line in self.actions(lines)))
+        self.assertIn("S60multimacd restart", lines)
+        self.assertIn("S62HMServer start", lines)
+
+    def test_nothing_running(self):
+        lines, locked = self.run_script(set())
+        self.assertEqual(self.actions(lines), [])
+        self.assertFalse(locked)
+
+    def test_running_restart_is_not_repeated(self):
+        """A second call while a restart runs does nothing and keeps its lock."""
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
+                                        lock_pid=os.getpid())
+        self.assertEqual(lines, [])
+        self.assertTrue(locked)
+
+    def test_stale_lock_is_replaced(self):
+        """A lock of a restart that did not finish does not block later ones."""
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
+                                        lock_pid=DEAD_PID)
+        self.assertIn("S60multimacd restart", lines)
+        self.assertFalse(locked)
+
+    def test_continues_if_monit_does_not_answer(self):
+        """The restart is not blocked forever if monit keeps monitoring."""
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
+                                        never_unmonitor=True)
+        self.assertIn("S60multimacd restart", lines)
+        self.assertTrue(any("did not stop monitoring" in line for line in lines))
+        self.assertFalse(locked)
+
+    def test_monitrc_uses_the_script(self):
+        """All monitrc variants restart the whole stack after a session reset."""
+        for monitrc in MONITRCS:
+            with self.subTest(monitrc=str(monitrc.relative_to(ROOT))):
+                text = monitrc.read_text()
+                match = re.search(r"check program hb_rf_eth-Session .*?\n\n", text, re.S)
+                self.assertIsNotNone(match)
+                block = match.group(0)
+                self.assertIn('exec "/bin/restartRFStack.sh \'HB-RF-ETH session reset\'"',
+                              block)
+                self.assertNotIn("monit restart multimacd", block)
+
+    def test_script_is_executable(self):
+        self.assertTrue(os.access(SCRIPT, os.X_OK))
+
+
+if __name__ == "__main__":
+    unittest.main()
