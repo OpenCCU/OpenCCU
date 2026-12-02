@@ -6,6 +6,8 @@ HMIPServer in one go (OpenCCU/OpenCCU#4774): restarting only multimacd left rfd
 and HMIPServer with the removed /dev/mmd_* devices until the stale device checks
 restarted them, and rfd set UNREACH for the devices it failed to reach meanwhile.
 """
+import contextlib
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -47,25 +49,20 @@ esac
 
 DEAD_PID = 2 ** 22 + 1
 
-# readlink: prints the target of the lock; with SWAP_LOCK_TO set, another run
-# takes the lock right after the first read (the lock now points to that pid)
-FAKE_READLINK = """#!/bin/sh
-/usr/bin/readlink "$1" 2>/dev/null || exit 1
-if [ -n "$SWAP_LOCK_TO" ] && [ ! -e "$STATE/swapped" ]; then
-  touch "$STATE/swapped"
-  rm -f "$1"
-  ln -s "$SWAP_LOCK_TO" "$1"
-fi
-"""
 # the shell of the image is BusyBox ash; fall back to sh where it is missing
 SHELL = ["busybox", "sh"] if shutil.which("busybox") else ["sh"]
+# the image has the BusyBox applet; use flock from util-linux where BusyBox
+# lacks it
+FLOCK = shutil.which("flock") or "flock"
 
-# init scripts: record their calls; a multimacd restart removes the
+# init scripts: record their calls (and if they got the fd of the lock); a
+# multimacd restart removes the
 # /dev/mmd_* devices and creates new ones unless MMD_FAILS restarts are still
 # to fail; stopping HMIPServer, or with KILL_ON_MMD restarting multimacd, sends
 # SIGTERM to the script if KILL_ON_STOP is set
 FAKE_INIT = """#!/bin/sh
 echo "$(basename "$0") $*" >>"$CALLS"
+if [ -e "/proc/$$/fd/9" ]; then echo "fd9 $(basename "$0")" >>"$CALLS"; fi
 case "$(basename "$0") $1" in
   "S60multimacd restart")
     rm -f "$DEVDIR/mmd_bidcos" "$DEVDIR/mmd_hmip"
@@ -79,6 +76,7 @@ case "$(basename "$0") $1" in
     ;;
   "S62HMServer stop")
     if [ -n "$KILL_ON_STOP" ] && [ -z "$KILL_ON_MMD" ]; then kill -TERM "$PPID"; fi
+    if [ -n "$KILL9_ON_STOP" ]; then kill -KILL "$PPID"; fi
     ;;
 esac
 exit 0
@@ -86,7 +84,7 @@ exit 0
 
 
 class RFStackRestartTest(unittest.TestCase):
-    def run_script(self, running, lock_pid=None, swap_lock_to=None, never_unmonitor=False,
+    def run_script(self, running, hold_lock=False, kill9_on_stop=False, never_unmonitor=False,
                    mmd_fails=0,
                    kill_on_stop=False, kill_on_mmd=False, monitor_fails="",
                    returncode=0):
@@ -109,7 +107,6 @@ class RFStackRestartTest(unittest.TestCase):
             for name, text in (("monit", FAKE_MONIT),
                                ("logger", 'echo "logger $*" >>"$CALLS"\n'),
                                ("triggerAlarm.tcl", 'echo "triggerAlarm $*" >>"$CALLS"\n'),
-                               ("readlink", FAKE_READLINK),
                                ("sleep", ":\n")):
                 path = bindir / name
                 path.write_text(text if text.startswith("#!") else "#!/bin/sh\n" + text)
@@ -126,9 +123,6 @@ class RFStackRestartTest(unittest.TestCase):
                 pid = os.getpid() if name in running else dead_pid
                 (rundir / f"{name}.pid").write_text(f"{pid}\n")
 
-            if lock_pid is not None:
-                lock.symlink_to(str(lock_pid))
-
             source = SCRIPT.read_text()
             for old, new in (("MONIT=/usr/bin/monit", f"MONIT={bindir / 'monit'}"),
                              ("TRIGGERALARM=/bin/triggerAlarm.tcl",
@@ -136,6 +130,7 @@ class RFStackRestartTest(unittest.TestCase):
                              ("INITD=/etc/init.d", f"INITD={initd}"),
                              ("RUNDIR=/var/run", f"RUNDIR={rundir}"),
                              ("LOCK=/var/run/restartRFStack.lock", f"LOCK={lock}"),
+                             ("FLOCK=flock", f"FLOCK={FLOCK}"),
                              ("DEVDIR=/dev", f"DEVDIR={devdir}"),
                              # the fake devices are plain files
                              ('[ -c "${DEVDIR}/', '[ -e "${DEVDIR}/'),
@@ -143,8 +138,7 @@ class RFStackRestartTest(unittest.TestCase):
                              # BusyBox ash may run its own applets before the
                              # PATH, so call the fakes by their path
                              ("  logger -t", f"  {bindir / 'logger'} -t"),
-                             ("    sleep 1", f"    {bindir / 'sleep'} 1"),
-                             ('readlink "${LOCK}"', f'{bindir / "readlink"} "${{LOCK}}"')):
+                             ("    sleep 1", f"    {bindir / 'sleep'} 1")):
                 self.assertIn(old, source)
                 source = source.replace(old, new)
             script = root / "restartRFStack.sh"
@@ -159,14 +153,32 @@ class RFStackRestartTest(unittest.TestCase):
             env["MONITOR_FAILS"] = monitor_fails
             if kill_on_mmd:
                 env["KILL_ON_MMD"] = "1"
-            if swap_lock_to is not None:
-                env["SWAP_LOCK_TO"] = str(swap_lock_to)
-            result = subprocess.run([*SHELL, str(script), "HB-RF-ETH session reset"],
-                                    capture_output=True, text=True, timeout=20, env=env)
+            if kill9_on_stop:
+                env["KILL9_ON_STOP"] = "1"
+            with contextlib.ExitStack() as stack:
+                if hold_lock:
+                    held = stack.enter_context(open(lock, "w"))
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                result = subprocess.run([*SHELL, str(script), "HB-RF-ETH session reset"],
+                                        capture_output=True, text=True, timeout=20, env=env)
             self.assertEqual(result.returncode, returncode, result.stderr)
             lines = calls.read_text().splitlines() if calls.exists() else []
-            self.lock_owner = os.readlink(lock) if lock.is_symlink() else None
-            return lines, lock.is_symlink()
+            self.script = script
+            self.env = env
+            return lines, self.lock_held(lock)
+
+    @staticmethod
+    def lock_held(lock):
+        """True if a process still holds the lock of the script."""
+        if not lock.exists():
+            return False
+        with open(lock, "w") as fd:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
 
     @staticmethod
     def actions(lines):
@@ -237,29 +249,31 @@ class RFStackRestartTest(unittest.TestCase):
         self.assertFalse(locked)
 
     def test_running_restart_is_not_repeated(self):
-        """A second call while a restart runs does nothing and keeps its lock."""
-        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
-                                        lock_pid=os.getpid())
+        """A second call while a restart runs (holding the lock) does nothing."""
+        lines, held = self.run_script({"multimacd", "rfd", "HMIPServer"}, hold_lock=True)
         self.assertEqual(lines, [])
-        self.assertTrue(locked)
+        self.assertFalse(held)
 
-    def test_stale_lock_is_removed_for_the_next_run(self):
-        """A lock of a killed run is removed; the next run restarts the stack."""
-        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
-                                        lock_pid=DEAD_PID)
-        self.assertEqual(self.actions(lines), [])
-        self.assertTrue(any("removed the lock left behind" in line for line in lines))
-        self.assertFalse(locked)
-        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"})
+    def test_lock_is_released_if_killed(self):
+        """A run killed with SIGKILL leaves no lock behind for the next run."""
+        lines, held = self.run_script({"multimacd", "rfd", "HMIPServer"},
+                                      kill9_on_stop=True, returncode=-9)
+        self.assertNotIn("S60multimacd restart", lines)
+        self.assertFalse(held)
+        lines, held = self.run_script({"multimacd", "rfd", "HMIPServer"})
         self.assertIn("S60multimacd restart", lines)
 
-    def test_lock_taken_by_another_run_is_kept(self):
-        """A stale lock another run replaced in the meantime is not removed."""
-        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
-                                        lock_pid=DEAD_PID, swap_lock_to=os.getpid())
-        self.assertEqual(lines, [])
-        self.assertTrue(locked)
-        self.assertEqual(self.lock_owner, str(os.getpid()))
+    def test_init_scripts_do_not_inherit_the_lock(self):
+        """The daemons started by the init scripts must not keep the lock."""
+        lines, held = self.run_script({"multimacd", "rfd", "HMIPServer"})
+        self.assertIn("S62HMServer start", lines)
+        self.assertFalse(any(line.startswith("fd9") for line in lines))
+        self.assertFalse(held)
+
+    def test_busybox_has_flock(self):
+        """The image provides flock for the lock."""
+        config = (ROOT / "buildroot-external/Busybox.config").read_text()
+        self.assertIn("\nCONFIG_FLOCK=y\n", config)
 
     def test_gives_up_if_monit_keeps_monitoring(self):
         """No daemon is stopped while monit could still start it again."""

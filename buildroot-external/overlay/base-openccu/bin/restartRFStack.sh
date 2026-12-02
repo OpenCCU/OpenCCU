@@ -35,6 +35,7 @@ INITD=/etc/init.d
 RUNDIR=/var/run
 DEVDIR=/dev
 LOCK=/var/run/restartRFStack.lock
+FLOCK=flock
 # seconds to wait for monit to unmonitor a service and for the devices of
 # multimacd to appear
 TIMEOUT=60
@@ -90,6 +91,12 @@ monitor() {
   ${MONIT} monitor "${1}" >/dev/null 2>&1
 }
 
+# run an init script without the fd of the lock, so that the daemons it
+# starts do not hold the lock
+initd() {
+  "${INITD}/${1}" "${2}" 9>&-
+}
+
 # resume monitoring of a daemon and of its stale device check
 resume() {
   monitor "${1}" || return 1
@@ -130,32 +137,15 @@ cleanup() {
   for service in ${UNMONITORED}; do
     resume "${service}"
   done
-  rm -f "${LOCK}"
 }
 
 # Only one restart at a time: monit repeats the check while the session of
-# the HB-RF-ETH is still flagged as lost. The lock is a symlink to the pid of
-# its owner, so the lock and its owner are created in one atomic step.
-# A lock left behind by a run that was killed (the EXIT trap removes it
-# otherwise) is only removed here, and the next run of the check takes the
-# lock: taking it over in the same run would let two runs finding the same
-# stale lock both go on. The owner is read once, so that a lock another run
-# took in the meantime is never removed.
-acquire_lock() {
-  local owner
-  ln -s "$$" "${LOCK}" 2>/dev/null && return 0
-  owner=$(readlink "${LOCK}" 2>/dev/null)
-  if [ -n "${owner}" ] && kill -0 "${owner}" 2>/dev/null; then
-    return 1
-  fi
-  if [ "$(readlink "${LOCK}" 2>/dev/null)" = "${owner}" ]; then
-    rm -f "${LOCK}"
-    log "removed the lock left behind by pid ${owner}, restarting with the next check"
-  fi
-  return 1
-}
-
-acquire_lock || exit 0
+# the HB-RF-ETH is still flagged as lost. The kernel holds the lock on fd 9
+# and releases it when the script ends in any way, also on SIGKILL, so no
+# lock is ever left behind. The daemons started by the init scripts must not
+# inherit fd 9, as they would keep holding the lock (see initd()).
+exec 9>"${LOCK}" || exit 0
+${FLOCK} -n 9 || exit 0
 trap cleanup EXIT
 # dash and BusyBox ash do not run the EXIT trap on a fatal signal
 trap 'exit 1' HUP INT TERM
@@ -193,23 +183,23 @@ for service in ${SERVICES}; do
   fi
 done
 
-[ ${HMIPSERVER} -eq 1 ] && "${INITD}/S62HMServer" stop
-[ ${RFD} -eq 1 ] && "${INITD}/S61rfd" stop
+[ ${HMIPSERVER} -eq 1 ] && initd S62HMServer stop
+[ ${RFD} -eq 1 ] && initd S61rfd stop
 if [ ${MULTIMACD} -eq 1 ]; then
   MULTIMACD_RESTARTED=1
-  "${INITD}/S60multimacd" restart
+  initd S60multimacd restart
   # S60multimacd gives up after a while; try once more
   if ! wait_devices; then
     log "/dev/mmd_bidcos or /dev/mmd_hmip missing after restarting multimacd, retrying"
-    "${INITD}/S60multimacd" restart
+    initd S60multimacd restart
     if ! wait_devices; then
       without_devices
       exit 1
     fi
   fi
 fi
-[ ${RFD} -eq 1 ] && "${INITD}/S61rfd" start
-[ ${HMIPSERVER} -eq 1 ] && "${INITD}/S62HMServer" start
+[ ${RFD} -eq 1 ] && initd S61rfd start
+[ ${HMIPSERVER} -eq 1 ] && initd S62HMServer start
 
 # monitoring a check also monitors the services it depends on, but not the
 # other way round: resume the stale device checks explicitly
