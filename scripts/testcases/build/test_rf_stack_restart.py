@@ -94,7 +94,11 @@ class RFStackRestartTest(unittest.TestCase):
                              ("INITD=/etc/init.d", f"INITD={initd}"),
                              ("RUNDIR=/var/run", f"RUNDIR={rundir}"),
                              ("LOCKDIR=/var/run/restartRFStack.lock", f"LOCKDIR={lockdir}"),
-                             ("TIMEOUT=60", "TIMEOUT=3")):
+                             ("TIMEOUT=60", "TIMEOUT=3"),
+                             # BusyBox ash may run its own applets before the
+                             # PATH, so call the fakes by their path
+                             ("  logger -t", f"  {bindir / 'logger'} -t"),
+                             ("    sleep 1", f"    {bindir / 'sleep'} 1")):
                 self.assertIn(old, source)
                 source = source.replace(old, new)
             script = root / "restartRFStack.sh"
