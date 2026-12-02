@@ -482,13 +482,17 @@ check program hb_rf_eth-Check with path "/bin/grep -q 1 /sys/class/hb-rf-eth/hb-
       repeat every 5 cycles
     depends on hb_rf_eth-CheckEnabled
 
-# restart multimacd if the HB-RF-ETH had to start a new session (e.g. after a
-# restart of the gateway) while the radio module was in use, as its state is
-# unknown then. The rfdDevice/HMIPServerDevice checks restart rfd/HMIPServer.
+# restart the RF stack (multimacd, rfd and HMIPServer) if the HB-RF-ETH had to
+# start a new session (e.g. after a restart of the gateway) while the radio
+# module was in use, as its state is unknown then. All of them are restarted
+# in one go, as rfd and HMIPServer would otherwise keep using the removed
+# /dev/mmd_* devices until the rfdDevice/HMIPServerDevice checks restart them
+# and rfd sets UNREACH for the devices it fails to reach in the meantime
+# (cf. https://github.com/OpenCCU/OpenCCU/issues/4774).
 check program hb_rf_eth-Session with path "/bin/sh -c '! /bin/grep -qs 1 /sys/class/hb-rf-eth/hb-rf-eth/session_lost'"
     group homematic
     if status != 0 then
-      exec "/usr/bin/monit restart multimacd"
+      exec "/bin/restartRFStack.sh 'HB-RF-ETH session reset'"
       repeat every 5 cycles
     depends on hb_rf_eth-CheckEnabled
 
