@@ -46,6 +46,17 @@ esac
 """
 
 DEAD_PID = 2 ** 22 + 1
+
+# readlink: prints the target of the lock; with SWAP_LOCK_TO set, another run
+# takes the lock right after the first read (the lock now points to that pid)
+FAKE_READLINK = """#!/bin/sh
+/usr/bin/readlink "$1" 2>/dev/null || exit 1
+if [ -n "$SWAP_LOCK_TO" ] && [ ! -e "$STATE/swapped" ]; then
+  touch "$STATE/swapped"
+  rm -f "$1"
+  ln -s "$SWAP_LOCK_TO" "$1"
+fi
+"""
 # the shell of the image is BusyBox ash; fall back to sh where it is missing
 SHELL = ["busybox", "sh"] if shutil.which("busybox") else ["sh"]
 
@@ -75,7 +86,7 @@ exit 0
 
 
 class RFStackRestartTest(unittest.TestCase):
-    def run_script(self, running, lock_pid=None, takeover_pid=None, never_unmonitor=False,
+    def run_script(self, running, lock_pid=None, swap_lock_to=None, never_unmonitor=False,
                    mmd_fails=0,
                    kill_on_stop=False, kill_on_mmd=False, monitor_fails="",
                    returncode=0):
@@ -98,6 +109,7 @@ class RFStackRestartTest(unittest.TestCase):
             for name, text in (("monit", FAKE_MONIT),
                                ("logger", 'echo "logger $*" >>"$CALLS"\n'),
                                ("triggerAlarm.tcl", 'echo "triggerAlarm $*" >>"$CALLS"\n'),
+                               ("readlink", FAKE_READLINK),
                                ("sleep", ":\n")):
                 path = bindir / name
                 path.write_text(text if text.startswith("#!") else "#!/bin/sh\n" + text)
@@ -116,9 +128,6 @@ class RFStackRestartTest(unittest.TestCase):
 
             if lock_pid is not None:
                 lock.symlink_to(str(lock_pid))
-            takeover = rundir / "restartRFStack.lock.takeover"
-            if takeover_pid is not None:
-                takeover.symlink_to(str(takeover_pid))
 
             source = SCRIPT.read_text()
             for old, new in (("MONIT=/usr/bin/monit", f"MONIT={bindir / 'monit'}"),
@@ -134,7 +143,8 @@ class RFStackRestartTest(unittest.TestCase):
                              # BusyBox ash may run its own applets before the
                              # PATH, so call the fakes by their path
                              ("  logger -t", f"  {bindir / 'logger'} -t"),
-                             ("    sleep 1", f"    {bindir / 'sleep'} 1")):
+                             ("    sleep 1", f"    {bindir / 'sleep'} 1"),
+                             ('readlink "${LOCK}"', f'{bindir / "readlink"} "${{LOCK}}"')):
                 self.assertIn(old, source)
                 source = source.replace(old, new)
             script = root / "restartRFStack.sh"
@@ -149,11 +159,12 @@ class RFStackRestartTest(unittest.TestCase):
             env["MONITOR_FAILS"] = monitor_fails
             if kill_on_mmd:
                 env["KILL_ON_MMD"] = "1"
+            if swap_lock_to is not None:
+                env["SWAP_LOCK_TO"] = str(swap_lock_to)
             result = subprocess.run([*SHELL, str(script), "HB-RF-ETH session reset"],
                                     capture_output=True, text=True, timeout=20, env=env)
             self.assertEqual(result.returncode, returncode, result.stderr)
             lines = calls.read_text().splitlines() if calls.exists() else []
-            self.takeover_left = takeover.is_symlink()
             self.lock_owner = os.readlink(lock) if lock.is_symlink() else None
             return lines, lock.is_symlink()
 
@@ -232,30 +243,23 @@ class RFStackRestartTest(unittest.TestCase):
         self.assertEqual(lines, [])
         self.assertTrue(locked)
 
-    def test_stale_lock_is_replaced(self):
-        """A lock of a restart that did not finish does not block later ones."""
+    def test_stale_lock_is_removed_for_the_next_run(self):
+        """A lock of a killed run is removed; the next run restarts the stack."""
         lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
                                         lock_pid=DEAD_PID)
-        self.assertIn("S60multimacd restart", lines)
+        self.assertEqual(self.actions(lines), [])
+        self.assertTrue(any("removed the lock left behind" in line for line in lines))
         self.assertFalse(locked)
-        self.assertFalse(self.takeover_left)
+        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"})
+        self.assertIn("S60multimacd restart", lines)
 
-    def test_stale_lock_taken_over_by_another_run(self):
-        """A run finding a stale lock being taken over leaves both locks alone."""
+    def test_lock_taken_by_another_run_is_kept(self):
+        """A stale lock another run replaced in the meantime is not removed."""
         lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
-                                        lock_pid=DEAD_PID, takeover_pid=os.getpid())
+                                        lock_pid=DEAD_PID, swap_lock_to=os.getpid())
         self.assertEqual(lines, [])
         self.assertTrue(locked)
-        self.assertEqual(self.lock_owner, str(DEAD_PID))
-        self.assertTrue(self.takeover_left)
-
-    def test_takeover_lock_left_behind_is_removed(self):
-        """A takeover lock of a run that did not finish is removed for the next run."""
-        lines, locked = self.run_script({"multimacd", "rfd", "HMIPServer"},
-                                        lock_pid=DEAD_PID, takeover_pid=DEAD_PID)
-        self.assertEqual(lines, [])
-        self.assertFalse(self.takeover_left)
-        self.assertTrue(locked)
+        self.assertEqual(self.lock_owner, str(os.getpid()))
 
     def test_gives_up_if_monit_keeps_monitoring(self):
         """No daemon is stopped while monit could still start it again."""
