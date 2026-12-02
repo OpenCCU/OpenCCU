@@ -74,7 +74,11 @@ check process lighttpd with pidfile /var/run/lighttpd-angel.pid
       exec "/bin/triggerAlarm.tcl 'lighttpd: high filedescriptor usage (>95%)' 'WatchDog: lighttpd-highfd' true"
     if failed port 443 protocol https and certificate valid > 30 days for 5 cycles then
       exec "/bin/triggerAlarm.tcl 'HTTPS certificate expiring in < 30 days' 'WatchDog: lighttpd-expired-sslcert' true"
-    if failed port 80 protocol http for 5 cycles then restart
+    # check a static file of lighttpd itself: "/" is forwarded to ReGaHss,
+    # which answers 503 while it is starting or busy, and restarting
+    # lighttpd for that would only loop (cf. OpenCCU/OpenCCU#4637);
+    # ReGaHss has its own check below
+    if failed port 80 protocol http request "/webui/site.webmanifest" for 5 cycles then restart
     if failed port 1999 for 5 cycles then restart
     if failed port 2000 for 5 cycles then restart
     if failed port 2001 for 5 cycles then restart
