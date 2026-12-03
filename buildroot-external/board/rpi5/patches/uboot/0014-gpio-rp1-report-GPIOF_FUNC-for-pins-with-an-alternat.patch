@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jens Maus <mail@jens-maus.de>
+Date: Thu, 3 Dec 2026 20:34:01 +0000
+Subject: [PATCH] gpio: rp1: report GPIOF_FUNC for pins with an alternate
+ function
+
+The get_function operation has to return one of the GPIOF_* values. For
+a pin that is not configured as GPIO the driver returned -EINVAL, which
+makes "gpio status" print an error for every such pin. Return
+GPIOF_FUNC instead.
+
+Signed-off-by: Jens Maus <mail@jens-maus.de>
+---
+ drivers/gpio/rp1_gpio.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpio/rp1_gpio.c b/drivers/gpio/rp1_gpio.c
+index 2b5e108fd1..9aada31883 100644
+--- a/drivers/gpio/rp1_gpio.c
++++ b/drivers/gpio/rp1_gpio.c
+@@ -298,7 +298,7 @@ static int rp1_gpio_get_direction(struct udevice *dev, unsigned int offset)
+ 
+ 	fsel = rp1_get_fsel(pin);
+ 	if (fsel != RP1_FSEL_GPIO)
+-		return -EINVAL;
++		return GPIOF_FUNC;
+ 
+ 	return (rp1_get_dir(pin) == RP1_DIR_OUTPUT) ?
+ 			GPIOF_OUTPUT :

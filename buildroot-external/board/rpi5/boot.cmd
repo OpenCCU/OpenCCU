@@ -17,11 +17,11 @@ if test "${devtype}" = "mmc"; then
   itest.b ${devnum} == 0 && echo "U-boot loaded from SD"
   itest.b ${devnum} == 1 && echo "U-boot loaded from eMMC"
 elif test "${devtype}" = "nvme"; then
-  echo "U-boot loaded from NVMe"
+  echo "Booting from NVMe"
 elif test "${devtype}" = "usb"; then
-  echo "U-boot loaded from USB"
+  echo "Booting from USB"
 else
-  echo "U-boot loaded from ${devtype} ${devnum}"
+  echo "Booting from ${devtype} ${devnum}"
 fi
 
 # import environment from /boot/bootEnv.txt
