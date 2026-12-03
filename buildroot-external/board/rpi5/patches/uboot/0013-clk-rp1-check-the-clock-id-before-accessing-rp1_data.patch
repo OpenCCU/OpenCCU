@@ -10,15 +10,18 @@ so any higher clock id reads beyond the end of the array. The device
 tree of the Raspberry Pi 5 lists such clocks (RP1_CLK_SDIO_TIMER,
 RP1_CLK_SDIO_ALT_SRC) in the assigned-clocks of the RP1 clock node.
 
-Check the clock id first.
+rp1_clock_on() forms the same out-of-bounds address before its check,
+although it does not read through it.
+
+Check the clock id first in both functions.
 
 Signed-off-by: Jens Maus <mail@jens-maus.de>
 ---
- drivers/clk/clk-rp1.c | 7 +++++--
- 1 file changed, 5 insertions(+), 2 deletions(-)
+ drivers/clk/clk-rp1.c | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/clk/clk-rp1.c b/drivers/clk/clk-rp1.c
-index 94e1227134..a360f7433c 100644
+index 94e1227134..4cd6a86ba7 100644
 --- a/drivers/clk/clk-rp1.c
 +++ b/drivers/clk/clk-rp1.c
 @@ -201,12 +201,15 @@ static u32 rp1_clock_choose_div(unsigned long rate, unsigned long parent_rate,
@@ -39,3 +42,19 @@ index 94e1227134..a360f7433c 100644
  	WARN(rate > 4000000000ll, "rate is -ve (%d)\n", (int)rate);
  
  	if (WARN(!div,
+@@ -227,12 +230,14 @@ static ulong rp1_clock_set_rate(struct clk *hw, unsigned long rate)
+ 
+ static int rp1_clock_on(struct clk *hw)
+ {
+-	const struct rp1_clock_data *data = &rp1_data[hw->id];
++	const struct rp1_clock_data *data;
+ 	struct rp1_clockman *clockman = dev_get_priv(hw->dev);
+ 
+ 	if (hw->id != RP1_CLK_ETH_TSU)
+ 		return 0;
+ 
++	data = &rp1_data[hw->id];
++
+ 	spin_lock(&clockman->regs_lock);
+ 	clockman_write(clockman, data->ctrl_reg,
+ 		       clockman_read(clockman, data->ctrl_reg) | CLK_CTRL_ENABLE);
