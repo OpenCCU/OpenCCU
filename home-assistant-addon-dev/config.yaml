@@ -1,6 +1,6 @@
 ---
 name: OpenCCU (snapshot)
-version: 3.89.14.20261202-e1c8498
+version: 3.89.14.20261203-fa0834a
 stage: experimental
 slug: openccu-dev
 image: ghcr.io/openccu/openccu
