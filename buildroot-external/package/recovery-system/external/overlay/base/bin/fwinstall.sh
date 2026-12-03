@@ -1,5 +1,6 @@
 #!/bin/sh
-# shellcheck shell=dash disable=SC2169,SC3010,SC3036,SC3014,SC3015 source=/dev/null
+# shellcheck shell=dash disable=SC2169,SC2337,SC3010,SC3036,SC3014,SC3015 source=/dev/null
+# (SC2337: pipefail is only enabled within dedicated subshells, never globally)
 #
 # General purpose shell script to prepare and install a firmware update
 # either archived or unarchived, verifies its validity and installs it

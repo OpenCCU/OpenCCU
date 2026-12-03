@@ -25,7 +25,7 @@ if [ -L "${TARGET_DIR}/run" ]; then
   fi
 elif [ -d "${TARGET_DIR}/run" ]; then
   cp -a "${TARGET_DIR}/run/." "${TARGET_DIR}/var/run/"
-  rm -r "${TARGET_DIR}/run"
+  rm -r "${TARGET_DIR:?}/run"
   ln -s var/run "${TARGET_DIR}/run"
 elif [ -e "${TARGET_DIR}/run" ]; then
   echo "Cannot replace /run: not a directory" >&2

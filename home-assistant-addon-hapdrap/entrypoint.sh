@@ -153,7 +153,7 @@ mac_in_use() {
   fi
 
   host_macs="$(ip -o link show 2>/dev/null | awk '/link\/ether/ {for (i=1; i<NF; i++) if ($i == "link/ether") {print $(i+1); break}}' | tr '[:upper:]' '[:lower:]' || true)"
-  if printf '%s\n' "${host_macs}" | grep -Fxiq "${candidate_mac}"; then
+  if grep -Fxiq "${candidate_mac}" <<<"${host_macs}"; then
     return 0
   fi
 
@@ -166,7 +166,7 @@ mac_in_use() {
       docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{println $v.MacAddress}}{{end}}' "${container_id}" 2>/dev/null || true
     done | tr '[:upper:]' '[:lower:]'
   )"
-  printf '%s\n' "${docker_macs}" | grep -Fxiq "${candidate_mac}"
+  grep -Fxiq "${candidate_mac}" <<<"${docker_macs}"
 }
 
 resolve_openccu_mac() {
@@ -322,7 +322,7 @@ ensure_network() {
     create_status=$?
     set -e
     if [ "${create_status}" -ne 0 ]; then
-      if echo "${create_output}" | grep -Fq "invalid pool request: Pool overlaps with other one on this address space"; then
+      if grep -Fq "invalid pool request: Pool overlaps with other one on this address space" <<<"${create_output}"; then
         bashio::log.error "Cannot create docker network '${NETWORK_NAME}': subnet '${SUBNET}' overlaps with an existing docker network."
         bashio::log.error "Remove the conflicting network, then this helper will retry automatically."
         bashio::log.error "Hint: use 'docker network ls' and 'docker network inspect <network>' to identify it."
@@ -362,7 +362,7 @@ ensure_network() {
   create_status=$?
   set -e
   if [ "${create_status}" -ne 0 ]; then
-    if echo "${create_output}" | grep -Fq "invalid pool request: Pool overlaps with other one on this address space"; then
+    if grep -Fq "invalid pool request: Pool overlaps with other one on this address space" <<<"${create_output}"; then
       bashio::log.error "Cannot recreate docker network '${NETWORK_NAME}': subnet '${SUBNET}' overlaps with an existing docker network."
       bashio::log.error "Remove the conflicting network, then this helper will retry automatically."
       bashio::log.error "Hint: use 'docker network ls' and 'docker network inspect <network>' to identify it."
@@ -438,7 +438,7 @@ setup_container_routes() {
   bashio::log.info "Detected macvlan interface: ${macvlan_iface}"
 
   current_multicast_route="$(docker exec "${container}" ip -o route show 224.0.0.0/24 2>/dev/null | head -n1 || true)"
-  if echo "${current_multicast_route}" | grep -Eq "^224\.0\.0\.0/24 dev ${macvlan_iface}( |$).*scope link( |$)"; then
+  if grep -Eq "^224\.0\.0\.0/24 dev ${macvlan_iface}( |$).*scope link( |$)" <<<"${current_multicast_route}"; then
     bashio::log.info "Multicast route already set in '${container}': 224.0.0.0/24 dev ${macvlan_iface} scope link"
   else
     bashio::log.info "Applying multicast route in '${container}': 224.0.0.0/24 dev ${macvlan_iface} scope link"
@@ -446,7 +446,7 @@ setup_container_routes() {
   fi
 
   current_default_route="$(docker exec "${container}" ip -o route show default 2>/dev/null | head -n1 || true)"
-  if echo "${current_default_route}" | grep -Eq "^default via ${GATEWAY}( |$)"; then
+  if grep -Eq "^default via ${GATEWAY}( |$)" <<<"${current_default_route}"; then
     bashio::log.info "Default route already set in '${container}': default via ${GATEWAY}"
   else
     bashio::log.info "Applying default route in '${container}': default via ${GATEWAY}"
