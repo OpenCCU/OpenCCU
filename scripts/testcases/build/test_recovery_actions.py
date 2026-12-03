@@ -169,6 +169,32 @@ class RecoveryActionsTest(unittest.TestCase):
             proc.wait()
         self.assertFalse(self.lock.exists())
 
+    def signal_while_claiming_lock(self):
+        """Let mkdir create the lock and send SIGTERM to the claiming shell
+        before it had a chance to install the traps that release the lock."""
+        self.mock("mkdir", '/bin/mkdir "$@"; rc=$?\n'
+                           'case "$*" in *.recoveryActionLock) kill -TERM "$PPID";; esac\n'
+                           'exit $rc')
+
+    @unittest.skipUnless(shutil.which("busybox"), "busybox is required")
+    def test_signal_while_claiming_lock_releases_lock(self):
+        lib = self.root / "lib/librecovery.sh"
+        script = self.root / "action.sh"
+        script.write_text(f'. "{lib}"\nrecovery_cgi_begin\necho survived >>"$CALL_LOG"\n')
+        self.signal_while_claiming_lock()
+        result = subprocess.run(["busybox", "sh", str(script)], env=self.env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(self.log.read_text(), "")
+        self.assertFalse(self.lock.exists())
+
+    def test_signal_while_claiming_lock_releases_lock_of_create_backup(self):
+        self.signal_while_claiming_lock()
+        result = self.run_cgi("create_backup")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertFalse(self.lock.exists())
+
     def test_failing_reboot_releases_lock(self):
         self.mock("reboot", 'echo "reboot $*" >>"$CALL_LOG"; exit 1')
         for name in SIMPLE_REBOOT_ACTIONS:
@@ -254,6 +280,14 @@ class RecoveryActionsTest(unittest.TestCase):
         self.assertIn("Preparing firmware update", result.stdout)
         # it claimed the lock itself and released it again on exit
         self.assertFalse(self.lock.exists())
+
+    def test_fwinstall_signal_while_claiming_lock_releases_lock(self):
+        self.signal_while_claiming_lock()
+        result = self.run_fwinstall("/nonexistent")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Preparing firmware update", result.stdout)
+        self.assertFalse(self.lock.exists())
+        self.assertFalse((self.root / "tmp/.runningFirmwareUpdate").exists())
 
     def test_fwinstall_exit_releases_only_own_lock(self):
         functions = FWINSTALL.read_text().split("# main body starts here")[0]

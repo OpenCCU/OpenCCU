@@ -54,13 +54,39 @@ recovery_check_request() {
   return 0
 }
 
+# A signal that arrives between claiming the lock and installing the traps
+# that release it would leave a stale lock behind. Call this function
+# before claiming the lock: it only records such a signal, and
+# recovery_trap_signals then acts on it as soon as the traps are in place.
+recovery_defer_signals() {
+  RECOVERY_SIGNALLED=0
+  trap 'RECOVERY_SIGNALLED=1' HUP INT QUIT TERM
+}
+
 # BusyBox ash does not run the EXIT trap when terminated by a signal (e.g.
 # SIGTERM sent by lighttpd if the client disconnects), which would leave a
 # stale lock behind. Exit explicitly on these signals so that the EXIT trap
 # releases the lock. The signal traps stay active if a script replaces its
-# EXIT trap later on.
+# EXIT trap later on. A signal recorded by recovery_defer_signals in the
+# meantime terminates the script right away.
 recovery_trap_signals() {
   trap 'exit 1' HUP INT QUIT TERM
+  if [[ "${RECOVERY_SIGNALLED}" == "1" ]]; then
+    exit 1
+  fi
+}
+
+# claim the recovery action lock and release it again when the script
+# exits or is terminated by a signal. Returns non-zero if another action
+# is currently holding the lock.
+recovery_lock_until_exit() {
+  recovery_defer_signals
+  if ! recovery_lock; then
+    trap - HUP INT QUIT TERM
+    return 1
+  fi
+  trap recovery_unlock EXIT
+  recovery_trap_signals
 }
 
 # check the request and claim the recovery action lock for a CGI script.
@@ -69,12 +95,10 @@ recovery_trap_signals() {
 recovery_cgi_begin() {
   recovery_check_request || exit 1
 
-  if ! recovery_lock; then
+  if ! recovery_lock_until_exit; then
     echo "ERROR: another recovery action (e.g. firmware update) is currently running"
     exit 1
   fi
-  trap recovery_unlock EXIT
-  recovery_trap_signals
 }
 
 # reboot the system while keeping the recovery action lock so that no other
