@@ -136,8 +136,8 @@ function resolve_latest_github_head_commit_for_path() {
   local commit
 
   commit=$(wget --quiet -O - "https://api.github.com/repos/${owner}/${repo}/commits?path=${path}&per_page=1" \
-    | grep -m1 '"sha"' \
-    | sed -E 's/.*"sha": "([^"]+)".*/\1/')
+    | grep '"sha"' \
+    | sed -n -E '1s/.*"sha": "([^"]+)".*/\1/p')
 
   if [[ -z "${commit}" ]]; then
     echo "Failed to resolve latest commit for path ${path} in ${owner}/${repo}" >&2

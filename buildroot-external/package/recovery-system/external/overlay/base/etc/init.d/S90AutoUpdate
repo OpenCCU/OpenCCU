@@ -1,5 +1,6 @@
 #!/bin/sh
-# shellcheck shell=dash disable=SC2169
+# shellcheck shell=dash disable=SC2169,SC2337
+# (SC2337: pipefail is only enabled within dedicated subshells, never globally)
 #
 # start script to check if there are any update jobs
 # waiting which we can perform during bootup automatically.
