@@ -14,8 +14,8 @@ setenv usbstoragequirks "174c:55aa:u,2109:0715:u,152d:0578:u,152d:0579:u,152d:15
 
 # output where we are booting from
 if test "${devtype}" = "mmc"; then
-  itest.b ${devnum} == 0 && echo "U-boot loaded from SD"
-  itest.b ${devnum} == 1 && echo "U-boot loaded from eMMC"
+  itest.b ${devnum} == 0 && echo "Booting from SD"
+  itest.b ${devnum} == 1 && echo "Booting from eMMC"
 elif test "${devtype}" = "nvme"; then
   echo "Booting from NVMe"
 elif test "${devtype}" = "usb"; then
