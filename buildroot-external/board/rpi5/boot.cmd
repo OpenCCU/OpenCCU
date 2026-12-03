@@ -13,8 +13,16 @@ setenv recoveryfs_initrd "recoveryfs-initrd"
 setenv usbstoragequirks "174c:55aa:u,2109:0715:u,152d:0578:u,152d:0579:u,152d:1561:u,174c:0829:u,14b0:0206:u,174c:225c:u,7825:a2a4:u,152d:0562:u,125f:a88a:u,152d:a583:u,152d:a578:u,152d:0583:u,0bda:9201:u,0634:5605:u,174c:235c:u,174c:1156:u"
 
 # output where we are booting from
-itest.b ${devnum} == 0 && echo "U-boot loaded from SD"
-itest.b ${devnum} == 1 && echo "U-boot loaded from eMMC"
+if test "${devtype}" = "mmc"; then
+  itest.b ${devnum} == 0 && echo "Booting from SD"
+  itest.b ${devnum} == 1 && echo "Booting from eMMC"
+elif test "${devtype}" = "nvme"; then
+  echo "Booting from NVMe"
+elif test "${devtype}" = "usb"; then
+  echo "Booting from USB"
+else
+  echo "Booting from ${devtype} ${devnum}"
+fi
 
 # import environment from /boot/bootEnv.txt
 if test -e ${devtype} ${devnum}:${bootfs} bootEnv.txt; then
