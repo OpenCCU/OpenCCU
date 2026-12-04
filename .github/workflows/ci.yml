@@ -196,6 +196,14 @@ jobs:
       #   uses: mxschmitt/action-tmate@v1
       #   if: matrix.platform == 'ova'
 
+      # a fake build does not extract any package, thus make sure the
+      # package patches (kernel, U-Boot, ...) still apply for this platform
+      - name: Check patches
+        if: env.FAKE_BUILD == 'true'
+        timeout-minutes: 60
+        run: |
+          sudo -H -E -u builder nice -n 19 make DATE=${{ env.DATE }} BR2_DL_DIR=/mnt/download BR2_CCACHE_DIR=/mnt/ccache/${{ matrix.platform }} BR2_JLEVEL=${{ env.JLEVEL }} PRODUCT=${{ matrix.platform }} check-patches
+
       # major build step
       - name: Build
         timeout-minutes: 300
