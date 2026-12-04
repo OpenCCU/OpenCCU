@@ -8,13 +8,11 @@ if ! ERRMSG=$(recovery_check_request); then
   echo "${ERRMSG}"
   exit 1
 fi
-if ! recovery_lock; then
+if ! recovery_lock_until_exit; then
   echo -ne "Content-Type: text/html; charset=iso-8859-1\r\n\r\n"
   echo "ERROR: another recovery action (e.g. firmware update) is currently running"
   exit 1
 fi
-trap recovery_unlock EXIT
-recovery_trap_signals
 
 if ! mount | grep -q /userfs; then
   echo -ne "Content-Type: text/html; charset=iso-8859-1\r\n\r\n"

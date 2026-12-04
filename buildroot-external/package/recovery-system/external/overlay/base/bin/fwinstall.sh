@@ -2040,6 +2040,8 @@ fwinstall()
 # and also remains responsible for releasing it.
 . /lib/librecovery.sh
 RECOVERY_LOCK_OWNER=0
+# only record signals until the EXIT trap that releases the lock is in place
+recovery_defer_signals
 if [[ "${RECOVERY_LOCK_HELD}" == "1" ]] && recovery_locked; then
   :
 elif recovery_lock; then
