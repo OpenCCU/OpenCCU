@@ -90,7 +90,7 @@ asked. Run the checks that match the files you touched, fastest first:
 | `buildroot-external/board/oci/Dockerfile` | `hadolint` |
 | Build/package logic | `python3 scripts/testcases/build/test_<name>.py -v` (needs `kconfiglib`) |
 | Package definitions, OpenCCU-Base assets | `make PRODUCT=rpi3 check` (downloads Buildroot and OpenCCU-Base) |
-| Kernel, U-Boot and other package patches, package version bumps | `make PRODUCT=<product> check-patches` for every product that shares the patches (downloads the package sources) |
+| Kernel, U-Boot and other package patches, package version bumps | `make PRODUCT=<product> clean check-patches` for every product that shares the patches (downloads the package sources; `clean` because an existing `build-<product>/.config` is not regenerated after a version bump) |
 | A single package | `make -C build-<product> <pkg>-rebuild` (needs an existing build dir) |
 
 CI (`.github/workflows/ci.yml`) runs all linters, the Python tests and

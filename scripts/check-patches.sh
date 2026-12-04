@@ -36,8 +36,16 @@ has_patches() {
   compgen -G "$1/*.patch" >/dev/null
 }
 
-read -r -a PATCH_DIRS <<<"$(printvar BR2_GLOBAL_PATCH_DIR)"
-read -r -a PACKAGES <<<"$(printvar PACKAGES)"
+# query the variables in standalone assignments, so that a failing make
+# aborts the script instead of resulting in an empty list
+patch_dirs=$(printvar BR2_GLOBAL_PATCH_DIR)
+packages=$(printvar PACKAGES)
+if [[ -z "${packages}" ]]; then
+  echo "ERROR: unable to query the enabled packages of ${BUILD_DIR}" >&2
+  exit 1
+fi
+read -r -a PATCH_DIRS <<<"${patch_dirs}"
+read -r -a PACKAGES <<<"${packages}"
 
 TARGETS=()
 WARNINGS=0
@@ -48,7 +56,11 @@ for pkg in "${PACKAGES[@]}"; do
     pkgdir="${dir}/${pkg}"
     [[ -d "${pkgdir}" ]] || continue
 
+    # patches directly in the package directory, which Buildroot applies
+    # unless a subdirectory for the configured version exists
+    direct=0
     if has_patches "${pkgdir}"; then
+      direct=1
       found=1
     fi
 
@@ -67,7 +79,7 @@ for pkg in "${PACKAGES[@]}"; do
     fi
     if [[ " ${versions[*]} " == *" ${version} "* ]]; then
       found=1
-    else
+    elif [[ ${direct} -eq 0 ]]; then
       echo "WARNING: ${pkg} ${version}: no patches applied from ${pkgdir} (only for: ${versions[*]})"
       echo "::warning::${pkg} ${version}: no patches applied from ${pkgdir#"${PWD}/"} (only for: ${versions[*]})"
       WARNINGS=$((WARNINGS + 1))
@@ -84,6 +96,9 @@ if [[ ${#TARGETS[@]} -eq 0 ]]; then
   exit 0
 fi
 
+# remove the sources of a previous run first, because Buildroot does not
+# patch a package again when one of its patches changed
 echo "checking: ${TARGETS[*]}"
+make -C "${BUILD_DIR}" "${TARGETS[@]/%-patch/-dirclean}"
 make -C "${BUILD_DIR}" "${TARGETS[@]}"
 echo "OK: all patches apply (${#TARGETS[@]} packages, ${WARNINGS} warnings)"
