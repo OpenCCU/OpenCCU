@@ -11,8 +11,8 @@ longer provide that symbol in this configuration, so linking fails.
 Guard the splash-logo symbol usage behind CONFIG_VIDEO_LOGO and keep the
 existing splash return value when the logo is enabled.
 ---
- drivers/video/video-uclass.c | 15 +++++++++++++--
- 1 file changed, 13 insertions(+), 2 deletions(-)
+ drivers/video/video-uclass.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
 
 --- a/drivers/video/video-uclass.c
 +++ b/drivers/video/video-uclass.c
@@ -24,7 +24,7 @@ existing splash return value when the logo is enabled.
  #define SPLASH_DECL(_name) \
  	extern u8 __splash_ ## _name ## _begin[]; \
  	extern u8 __splash_ ## _name ## _end[]
-@@ -586,20 +587,29 @@
+@@ -586,20 +587,27 @@
  #define SPLASH_START(_name)	__splash_ ## _name ## _begin
  
  SPLASH_DECL(u_boot_logo);
@@ -47,10 +47,8 @@ existing splash return value when the logo is enabled.
  
  	ret = video_bmp_display(dev, map_to_sysmem(data), -4, 4, true);
  
-+	return ret;
-+#else
- 	return 0;
 +#endif
+ 	return 0;
  }
  
  int video_default_font_height(struct udevice *dev)
