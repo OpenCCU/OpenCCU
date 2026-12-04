@@ -170,11 +170,16 @@ class RecoveryActionsTest(unittest.TestCase):
         self.assertFalse(self.lock.exists())
 
     def signal_while_claiming_lock(self):
-        """Let mkdir create the lock and send SIGTERM to the claiming shell
-        before it had a chance to install the traps that release the lock."""
-        self.mock("mkdir", '/bin/mkdir "$@"; rc=$?\n'
-                           'case "$*" in *.recoveryActionLock) kill -TERM "$PPID";; esac\n'
-                           'exit $rc')
+        """Send SIGTERM to the claiming shell right after the lock directory
+        was created, before it had a chance to install the traps that release
+        the lock. recovery_lock is overridden at the end of the library rather
+        than mocking mkdir in PATH, as BusyBox may run mkdir as a builtin
+        applet."""
+        lib = self.root / "lib/librecovery.sh"
+        lib.write_text(lib.read_text() + "\nrecovery_lock() {\n"
+                       '  mkdir "${RECOVERY_LOCK}" 2>/dev/null || return 1\n'
+                       "  kill -TERM $$\n"
+                       "}\n")
 
     @unittest.skipUnless(shutil.which("busybox"), "busybox is required")
     def test_signal_while_claiming_lock_releases_lock(self):
