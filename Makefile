@@ -23,7 +23,7 @@ PLATFORM:=$(shell echo -n $(PRODUCT) | sed 's/_\(amd64\|arm.*\)//')
 
 .NOTPARALLEL: $(PRODUCTS) $(addsuffix -release, $(PRODUCTS)) $(addsuffix -clean, $(PRODUCTS)) build-all clean-all release-all
 .PHONY: all build release clean clean-all distclean default buildroot-help help updatePkg \
-	build-$(PRODUCT)/legal-info check-openccu-base
+	build-$(PRODUCT)/legal-info check-openccu-base check-patches
 
 all: help
 
@@ -111,6 +111,12 @@ check: buildroot-$(BUILDROOT_VERSION) build-$(PRODUCT)/.config
 	@echo "[checking status: $(BUILDROOT_EXTERNAL)]"
 	buildroot-$(BUILDROOT_VERSION)/utils/check-package --exclude PackageHeader --br2-external $(BUILDROOT_EXTERNAL)/package/*/*
 	$(MAKE) PRODUCT=$(PRODUCT) check-openccu-base
+
+# verify that all patches of the global patch directories apply to the
+# package versions of the product (download, extract and patch only)
+check-patches: buildroot-$(BUILDROOT_VERSION) build-$(PRODUCT)/.config
+	@echo "[checking patches: $(PRODUCT)]"
+	scripts/check-patches.sh $(shell pwd)/build-$(PRODUCT)
 
 check-openccu-base: buildroot-$(BUILDROOT_VERSION) build-$(PRODUCT)/.config
 	@echo "[preparing validation sources: OPENCCU_BASE $(OPENCCU_BASE_SOURCE_VERSION)]"
@@ -205,6 +211,7 @@ help:
 	@echo "  $(MAKE) release-all: build+create release archive for all supported products"
 	@echo
 	@echo "  $(MAKE) <product>-check: run ci consistency check for product"
+	@echo "  $(MAKE) PRODUCT=<product> check-patches: check that all package patches apply for product"
 	@echo "  $(MAKE) check-all: run ci consistency check all supported platforms"
 	@echo
 	@echo "  $(MAKE) <product>-clean: remove build directory for product"
