@@ -41,12 +41,18 @@ RPI_EEPROM_EXTRA_DOWNLOADS = \
 # directory per SoC and revision to never reuse a cached file of another one.
 RPI_EEPROM_DL_SUBDIR = rpi-eeprom/$(RPI_EEPROM_SOC)-$(RPI_EEPROM_VERSION)
 
+# The download directory may be shared by parallel builds that download the
+# same revision. Buildroot replaces a downloaded file atomically, but install
+# and cp refuse a source that is replaced while they copy it. cat reads one
+# complete file, whichever build downloaded it.
 define RPI_EEPROM_EXTRACT_CMDS
-	$(INSTALL) -m 0644 $(RPI_EEPROM_DL_DIR)/LICENSE $(@D)/LICENSE
-	$(INSTALL) -m 0755 $(RPI_EEPROM_DL_DIR)/rpi-eeprom-config $(@D)/rpi-eeprom-config
-	$(INSTALL) -m 0755 $(RPI_EEPROM_DL_DIR)/rpi-eeprom-digest $(@D)/rpi-eeprom-digest
+	cat $(RPI_EEPROM_DL_DIR)/LICENSE >$(@D)/LICENSE
+	cat $(RPI_EEPROM_DL_DIR)/rpi-eeprom-config >$(@D)/rpi-eeprom-config
+	cat $(RPI_EEPROM_DL_DIR)/rpi-eeprom-digest >$(@D)/rpi-eeprom-digest
+	chmod 0755 $(@D)/rpi-eeprom-config $(@D)/rpi-eeprom-digest
 	$(foreach f,$(RPI_EEPROM_FIRMWARE_PATH) $(RPI_EEPROM_RECOVERY_PATH) $(RPI_EEPROM_VL805_PATH),\
-		$(INSTALL) -D -m 0644 $(RPI_EEPROM_DL_DIR)/$(notdir $(f)) $(@D)/$(f)$(sep))
+		mkdir -p $(dir $(@D)/$(f))$(sep)\
+		cat $(RPI_EEPROM_DL_DIR)/$(notdir $(f)) >$(@D)/$(f)$(sep))
 endef
 
 define RPI_EEPROM_BUILD_CMDS
