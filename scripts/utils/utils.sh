@@ -36,6 +36,7 @@ import sys
 import urllib.request
 import urllib.error
 import json
+import os
 import xml.etree.ElementTree as ET
 
 owner, repo, tag_filter_pattern = sys.argv[1:]
@@ -48,13 +49,17 @@ headers = {
     "Accept-Language": "en-US,en;q=0.5",
     "User-Agent": "OpenCCU-dependency-updater",
 }
+api_headers = dict(headers)
+token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+if token:
+    api_headers["Authorization"] = f"Bearer {token}"
 
 try:
     page = 1
     while True:
         request = urllib.request.Request(
             f"{api_url}?per_page=100&page={page}",
-            headers=headers,
+            headers=api_headers,
         )
         with urllib.request.urlopen(request) as response:
             releases = json.load(response)
@@ -133,9 +138,17 @@ function resolve_latest_github_head_commit_for_path() {
   local owner=${1}
   local repo=${2}
   local path=${3}
+  local token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+  local auth=()
   local commit
 
-  commit=$(wget --quiet -O - "https://api.github.com/repos/${owner}/${repo}/commits?path=${path}&per_page=1" \
+  # Unauthenticated API requests share a small hourly limit per IP address,
+  # which hosted CI runners often exhaust.
+  if [[ -n "${token}" ]]; then
+    auth=(--header="Authorization: Bearer ${token}")
+  fi
+
+  commit=$(wget --quiet "${auth[@]}" -O - "https://api.github.com/repos/${owner}/${repo}/commits?path=${path}&per_page=1" \
     | grep '"sha"' \
     | sed -n -E '1s/.*"sha": "([^"]+)".*/\1/p')
 

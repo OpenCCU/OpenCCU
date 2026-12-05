@@ -124,6 +124,10 @@ jobs:
 
       - name: Run dependency update script
         id: update
+        env:
+          # authenticated GitHub API requests are not subject to the low
+          # per-IP limit that the shared hosted runners exhaust
+          GH_TOKEN: ${{ github.token }}
         run: ./${{ matrix.script }}
 
       - name: Check for updated files
