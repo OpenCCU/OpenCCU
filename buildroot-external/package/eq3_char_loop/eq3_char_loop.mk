@@ -22,9 +22,13 @@ EQ3_CHAR_LOOP_LICENSE_FILES = gpl-2.0.txt
 # own download directory to never reuse a cached file of another revision.
 EQ3_CHAR_LOOP_DL_SUBDIR = eq3_char_loop/$(EQ3_CHAR_LOOP_VERSION)
 
+# The download directory may be shared by parallel builds that download the
+# same revision. Buildroot replaces a downloaded file atomically, but install
+# and cp refuse a source that is replaced while they copy it. cat reads one
+# complete file, whichever build downloaded it.
 define EQ3_CHAR_LOOP_EXTRACT_CMDS
-	$(INSTALL) -m 0644 $(EQ3_CHAR_LOOP_DL_DIR)/eq3_char_loop.c $(@D)/eq3_char_loop.c
-	$(INSTALL) -m 0644 $(EQ3_CHAR_LOOP_DL_DIR)/gpl-2.0.txt $(@D)/gpl-2.0.txt
+	cat $(EQ3_CHAR_LOOP_DL_DIR)/eq3_char_loop.c >$(@D)/eq3_char_loop.c
+	cat $(EQ3_CHAR_LOOP_DL_DIR)/gpl-2.0.txt >$(@D)/gpl-2.0.txt
 	echo 'obj-m += eq3_char_loop.o' >$(@D)/Makefile
 endef
 
