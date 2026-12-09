@@ -859,7 +859,7 @@ fetch_base() {
 # extract_base <list of source paths> <directory>: extracts the files and
 # directories of the list which the source archive contains
 extract_base() {
-  local member
+  local member target="$2"
 
   # Files a pull request changes but the base does not contain are reported
   # when the pull request is applied. tar does not find a file again which
@@ -878,12 +878,18 @@ extract_base() {
     fi
   done >"${WORK}/extract.list"
 
-  mkdir -p "$2"
+  mkdir -p "${target}"
   [ -s "${WORK}/extract.list" ] || return 0
   mkdir -p "${WORK}/extract"
-  tar -xzf "${ARCHIVE}" -C "${WORK}/extract" -T "${WORK}/extract.list" ||
+  # the members are passed as arguments: not every tar reads them from a file
+  set --
+  while IFS= read -r member; do
+    set -- "$@" "${member}"
+  done <"${WORK}/extract.list"
+  tar -xzf "${ARCHIVE}" -C "${WORK}/extract" "$@" ||
     die "cannot extract the OpenCCU-Base sources"
-  cp -a "${WORK}/extract/${ARCHIVE_PREFIX}/." "$2/" || die "cannot copy the OpenCCU-Base sources"
+  cp -a "${WORK}/extract/${ARCHIVE_PREFIX}/." "${target}/" ||
+    die "cannot copy the OpenCCU-Base sources"
   rm -rf "${WORK}/extract"
 }
 
