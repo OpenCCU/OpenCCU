@@ -65,6 +65,7 @@ WORK=""
 ARCHIVE=""
 ARCHIVE_PREFIX=""
 REMOUNTED=0
+LOCK=""
 
 ################################################################################
 # output and cleanup
@@ -103,6 +104,43 @@ cleanup() {
   if [ -n "${WORK}" ] && [ -d "${WORK}" ]; then
     rm -rf "${WORK}"
   fi
+  if [ -n "${LOCK}" ]; then
+    rm -f "${LOCK}/pid"
+    rmdir "${LOCK}" 2>/dev/null
+    LOCK=""
+  fi
+}
+
+# acquire_lock: only one run at a time may change the system and the saved
+# state. The lock is released by cleanup().
+acquire_lock() {
+  local dir lock pid
+
+  # kept in memory on an OpenCCU system, so a reboot removes a stale lock
+  for dir in "${ROOT}/var/run" "${ROOT}/tmp" ""; do
+    [ -n "${dir}" ] && [ -d "${dir}" ] && break
+  done
+  [ -n "${dir}" ] || return 0
+  lock="${dir}/${SCRIPT_NAME%.sh}.lock"
+
+  if ! mkdir "${lock}" 2>/dev/null; then
+    pid=$(cat "${lock}/pid" 2>/dev/null)
+    case "${pid}" in
+      '' | *[!0-9]*)
+        die "another run of this script holds the lock ${lock}
+       (remove that directory if no other run is active)"
+        ;;
+    esac
+    if kill -0 "${pid}" 2>/dev/null; then
+      die "another run of this script is active (process ${pid}, lock ${lock})"
+    fi
+    # left behind by a run which was killed
+    rm -f "${lock}/pid"
+    rmdir "${lock}" 2>/dev/null
+    mkdir "${lock}" 2>/dev/null || die "cannot create the lock ${lock}"
+  fi
+  LOCK="${lock}"
+  echo "$$" >"${LOCK}/pid"
 }
 
 usage() {
@@ -135,7 +173,8 @@ Options:
   -V, --version     show the version of this script
 
 Use it on test systems only: the code of a pull request is not reviewed and
-runs with root permissions.
+runs with root permissions. Its generators already run to list the files, so
+this also holds for --dry-run and before the confirmation.
 EOF
 }
 
@@ -407,6 +446,9 @@ parse_diff() {
         old = new
       }
       printf "%04d\t%s\t%d\t%s\t%s\t%s\n", n, status, bin, (mode == "" ? "-" : mode), old, new >> (out "/index")
+      if (blob != "") {
+        printf "%04d\t%s\n", n, blob >> (out "/blobs")
+      }
       if (pf != "") {
         close(pf)
       }
@@ -414,7 +456,7 @@ parse_diff() {
     /^diff --git / {
       flush()
       insec = 1; inhunk = 0; n++
-      status = "M"; bin = 0; mode = ""; old = ""; new = ""; quoted = 0; pf = ""
+      status = "M"; bin = 0; mode = ""; old = ""; new = ""; quoted = 0; pf = ""; blob = ""
       rest = substr($0, 12)
       if (index(rest, "\"")) {
         quoted = 1
@@ -438,6 +480,7 @@ parse_diff() {
     /^rename to /         { new = substr($0, 11); next }
     /^copy from /         { status = "C"; old = substr($0, 11); next }
     /^copy to /           { new = substr($0, 9); next }
+    /^index [0-9a-f]+\.\.[0-9a-f]+/ { blob = $2; sub(/\.\..*$/, "", blob); next }
     /^Binary files /      { bin = 1; next }
     /^GIT binary patch/   { bin = 1; next }
     /^\+\+\+ / {
@@ -453,6 +496,39 @@ parse_diff() {
     { next }
     END { flush() }
   ' "$1"
+}
+
+# blob_id <file>: the id git gives the content of the file
+blob_id() {
+  "${NODE}" -e '
+    const fs = require("fs");
+    const data = fs.readFileSync(process.argv[1]);
+    const hash = require("crypto").createHash("sha1");
+    hash.update("blob " + data.length + "\0");
+    hash.update(data);
+    console.log(hash.digest("hex"));
+  ' "$1"
+}
+
+# check_binary <pull request> <sequence> <file> <name>: a binary file is
+# replaced as a whole, so the file of this system has to be the one the pull
+# request changes (a text file is checked by the lines of its changes)
+check_binary() {
+  local want have
+
+  [ -f "${WORK}/pr-$1/blobs" ] || return 0
+  want=$(awk -F '\t' -v seq="$2" '$1 == seq { print $2 }' "${WORK}/pr-$1/blobs")
+  case "${want}" in
+    '' | *[!0]*) ;;
+    *) return 0 ;;
+  esac
+  [ -n "${want}" ] || return 0
+  have=$(blob_id "$3") || die "cannot read $4"
+  case "${have}" in
+    "${want}"*) return 0 ;;
+  esac
+  die "pull request #$1 changes a binary file which differs in the sources of this system: $4
+       (the pull request needs a rebase or this system is too old for it)"
 }
 
 # pr_number <argument>: accepts 479, #479 and the URL of a pull request
@@ -766,10 +842,12 @@ apply_pr_to_tree() {
   while IFS="${TAB}" read -r pr seq status bin mode old new; do
     [ "${pr}" = "${want}" ] || continue
     if [ "${status}" = "D" ]; then
+      [ "${bin}" -eq 1 ] && check_binary "${pr}" "${seq}" "${WORK}/pr/${old}" "${old}"
       rm -f "${WORK}/pr/${old}"
       continue
     fi
     if [ "${bin}" -eq 1 ]; then
+      [ "${status}" != "A" ] && check_binary "${pr}" "${seq}" "${WORK}/pr/${new}" "${new}"
       fetch "${RAW_URL}/${BASE_REPO}/${head}/$(urlencode_path "${new}")" "${WORK}/binary" ||
         die "cannot download ${new} of pull request #${pr}"
       cat "${WORK}/binary" >"${WORK}/pr/${new}"
@@ -1045,7 +1123,8 @@ check_system() {
     case "${action}" in
       A)
         if [ -n "${ORIG}" ]; then
-          if [ -f "${ORIG}" ] && [ ! -L "${ORIG}" ] && cmp -s "${WORK}/stage-pr/${path}" "${ORIG}"; then
+          if [ -f "${ORIG}" ] && [ ! -L "${ORIG}" ] && cmp -s "${WORK}/stage-pr/${path}" "${ORIG}" &&
+            [ "$(file_mode "${WORK}/stage-pr/${path}")" = "$(file_mode "${ORIG}")" ]; then
             continue
           fi
           warn "exists although the pull request adds it: /${path}"
@@ -1115,11 +1194,14 @@ make_writable() {
 }
 
 check_space() {
-  local action path need=1024 avail
+  local action path need=1024 avail ORIG
 
   while IFS="${TAB}" read -r action path; do
     [ "${action}" != "D" ] && need=$((need + $(file_size_kb "${WORK}/stage-pr/${path}")))
-    [ "${action}" != "A" ] && need=$((need + $(file_size_kb "${ROOT}/${path}")))
+    # an earlier run is reverted first: its saved original is the file
+    # which is saved again
+    original_of "${path}"
+    [ -n "${ORIG}" ] && need=$((need + $(file_size_kb "${ORIG}")))
   done <"${WORK}/delta"
   avail=$(df -k -P "${ROOT}/" 2>/dev/null | awk 'NR == 2 { print $4 }')
   case "${avail}" in
@@ -1166,7 +1248,10 @@ ${missing}"
   printf '%s' "${missing}" | while IFS= read -r dir; do
     mkdir "${ROOT}/${dir}" || exit 1
     chmod 755 "${ROOT}/${dir}"
-    printf 'X\t%s\n' "${dir}" >>"${STATE_DIR}/manifest"
+    if ! printf 'X\t%s\n' "${dir}" >>"${STATE_DIR}/manifest"; then
+      rmdir "${ROOT}/${dir}"
+      exit 1
+    fi
   done
 }
 
@@ -1186,7 +1271,12 @@ restore_system() {
         rmdir "${ROOT}/${path}" 2>/dev/null
         ;;
       M | D)
-        if [ -L "${STATE_DIR}/backup/${path}" ]; then
+        if [ -d "${ROOT}/${path}" ] && [ ! -L "${ROOT}/${path}" ] &&
+          { [ -L "${STATE_DIR}/backup/${path}" ] || [ -f "${STATE_DIR}/backup/${path}" ]; }; then
+          # mv would move the original into the directory
+          warn "a directory is in the place of the file to restore: /${path}"
+          result=1
+        elif [ -L "${STATE_DIR}/backup/${path}" ]; then
           rm -f "${ROOT}/${path}" && cp -a "${STATE_DIR}/backup/${path}" "${ROOT}/${path}" || result=1
         elif [ -f "${STATE_DIR}/backup/${path}" ]; then
           mkdir -p "$(dirname "${ROOT}/${path}")"
@@ -1212,7 +1302,7 @@ apply_delta() {
     echo "VERSION=$(system_value VERSION)"
     echo "BASE=${BASE_REF}"
     echo "DATE=$(date '+%Y-%m-%d %H:%M:%S')"
-  } >"${STATE_DIR}/info"
+  } >"${STATE_DIR}/info" || return 1
   cp "${WORK}/summary" "${STATE_DIR}/pulls" || return 1
 
   while IFS="${TAB}" read -r action path; do
@@ -1225,16 +1315,16 @@ apply_delta() {
     case "${action}" in
       A)
         create_dirs "$(dirname "${path}")" || return 1
-        printf 'A\t%s\n' "${path}" >>"${STATE_DIR}/manifest"
+        printf 'A\t%s\n' "${path}" >>"${STATE_DIR}/manifest" || return 1
         install_file "${WORK}/stage-pr/${path}" "${ROOT}/${path}" \
           "$(file_mode "${WORK}/stage-pr/${path}")" "0:0" || return 1
         ;;
       D)
-        printf 'D\t%s\n' "${path}" >>"${STATE_DIR}/manifest"
+        printf 'D\t%s\n' "${path}" >>"${STATE_DIR}/manifest" || return 1
         rm -f "${ROOT}/${path}" || return 1
         ;;
       *)
-        printf 'M\t%s\n' "${path}" >>"${STATE_DIR}/manifest"
+        printf 'M\t%s\n' "${path}" >>"${STATE_DIR}/manifest" || return 1
         mode=$(file_mode "${WORK}/stage-pr/${path}")
         owner="0:0"
         if [ -f "${ROOT}/${path}" ] && [ ! -L "${ROOT}/${path}" ]; then
@@ -1259,7 +1349,8 @@ restart_services() {
   while IFS="${TAB}" read -r action path; do
     case "${path}" in
       www/rega/* | bin/ReGaHss | bin/hm_*) rega=1 ;;
-      opt/HMServer/*) hmserver=1 ;;
+      # S62HMServer copies these templates to /var/etc when it starts
+      opt/HMServer/* | etc/config_templates/log4j2.xml | etc/config_templates/crRFD.conf) hmserver=1 ;;
     esac
   done <"$1"
 
@@ -1313,6 +1404,7 @@ revert_applied() {
 
 cmd_revert() {
   require_root
+  acquire_lock
   if ! revert_applied "Restoring the original files"; then
     msg "No pull requests are applied to this system."
     return 0
@@ -1320,6 +1412,47 @@ cmd_revert() {
   restart_services "${WORK}/reverted"
   info "Done: the system holds its original files again"
   msg "    Reload the WebUI in your browser without its cache (Ctrl+F5)."
+}
+
+# stage_pull_requests <pull requests>: generates the files of the system
+# without and with the pull requests and writes their differences to
+# ${WORK}/delta
+stage_pull_requests() {
+  local arg
+
+  if [ -e "${WORK}/need.webui" ]; then
+    require_tools "${TCLSH}"
+    for arg in ${GEN_WEBUI_INPUTS}; do
+      echo "${arg}" >>"${WORK}/members"
+    done
+  fi
+  if [ -e "${WORK}/need.tcl" ]; then
+    require_tools "${TCLSH}"
+    for arg in ${GEN_TCL_INPUTS}; do
+      echo "${arg}" >>"${WORK}/members"
+    done
+  fi
+
+  detect_base
+  fetch_base
+  # shellcheck disable=SC2086
+  prepare_trees $1
+
+  info "Generating the files to install"
+  stage_tree "${WORK}/base" "${WORK}/stage-base"
+  stage_tree "${WORK}/pr" "${WORK}/stage-pr"
+  compute_delta
+
+  # The files are compared with the originals of the system, which after an
+  # earlier run are the files that run saved.
+  if ! check_system; then
+    if [ "${FORCE}" -eq 1 ]; then
+      warn "replacing these files as requested (--force)"
+    elif [ "${DRY_RUN}" -eq 0 ]; then
+      die "the system does not hold the expected files (changed by an addon or by hand?),
+       nothing was changed. Use --force to replace them anyway."
+    fi
+  fi
 }
 
 cmd_apply() {
@@ -1341,6 +1474,8 @@ cmd_apply() {
   [ "${DRY_RUN}" -eq 1 ] || require_root
   [ -r "${ROOT}/VERSION" ] || die "${ROOT}/VERSION not found, is this an OpenCCU system?"
   require_tools curl tar awk sed cmp find sort stat "${NODE}"
+  # held from here on: the saved state is read before it is changed
+  [ "${DRY_RUN}" -eq 1 ] || acquire_lock
 
   info "Reading the pull requests of ${BASE_REPO}"
   : >"${WORK}/plan"
@@ -1366,48 +1501,18 @@ cmd_apply() {
     [ "${PARTIAL}" -eq 1 ] ||
       die "nothing was changed, use --partial to apply the pull requests without these changes"
   fi
+  # Pull requests without any file to install still replace the ones of an
+  # earlier run.
   if [ ! -s "${WORK}/plan" ]; then
-    msg "The pull requests change no files of the installed system."
-    return 0
-  fi
-
-  if [ -e "${WORK}/need.webui" ]; then
-    require_tools "${TCLSH}"
-    for arg in ${GEN_WEBUI_INPUTS}; do
-      echo "${arg}" >>"${WORK}/members"
-    done
-  fi
-  if [ -e "${WORK}/need.tcl" ]; then
-    require_tools "${TCLSH}"
-    for arg in ${GEN_TCL_INPUTS}; do
-      echo "${arg}" >>"${WORK}/members"
-    done
-  fi
-
-  detect_base
-  fetch_base
-  # shellcheck disable=SC2086
-  prepare_trees ${prs}
-
-  info "Generating the files to install"
-  stage_tree "${WORK}/base" "${WORK}/stage-base"
-  stage_tree "${WORK}/pr" "${WORK}/stage-pr"
-  compute_delta
-
-  # The files are compared with the originals of the system, which after an
-  # earlier run are the files that run saved.
-  if ! check_system; then
-    if [ "${FORCE}" -eq 1 ]; then
-      warn "replacing these files as requested (--force)"
-    elif [ "${DRY_RUN}" -eq 0 ]; then
-      die "the system does not hold the expected files (changed by an addon or by hand?),
-       nothing was changed. Use --force to replace them anyway."
-    fi
+    : >"${WORK}/delta"
+  else
+    stage_pull_requests "${prs}"
   fi
 
   count=$(grep -c . "${WORK}/delta")
   if [ "${count}" -eq 0 ]; then
     msg "The pull requests change no files of this system."
+    [ "${unsupported}" -eq 1 ] && msg "    Some of their changes could not be applied (see above)."
   else
     msg "Files to install (${count}):"
     show_delta <"${WORK}/delta"

@@ -54,10 +54,13 @@ close $out
 
 
 def git(repo, *args, binary=False):
+    # a caller like a git hook names its own repository in the environment
+    env = {name: value for name, value in os.environ.items()
+           if not name.startswith("GIT_")}
     result = subprocess.run(
         ["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
          "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", *args],
-        cwd=repo, check=True, capture_output=True)
+        cwd=repo, env=env, check=True, capture_output=True)
     return result.stdout if binary else result.stdout.decode().strip()
 
 
@@ -84,9 +87,9 @@ def snapshot(root):
     return result
 
 
-@unittest.skipUnless(shutil.which("tclsh") and shutil.which("node")
-                     and shutil.which("git"),
-                     "needs tclsh, node and git")
+@unittest.skipUnless(all(shutil.which(tool)
+                         for tool in ("tclsh", "node", "git", "curl", "jq")),
+                     "needs tclsh, node, git, curl and jq")
 class ApplyBasePrTest(unittest.TestCase):
     maxDiff = None
 
@@ -161,6 +164,7 @@ class ApplyBasePrTest(unittest.TestCase):
         write(repo / "tests/test.js", "// test\n")
         write(repo / "bin/hm_startup", "!# startup\n", 0o755)
         write(repo / "opt/HMServer/HMServer.jar", b"PK\x00\x01base\xff")
+        write(repo / "etc/config_templates/log4j2.xml", "<Configuration/>\n")
         git(repo, "init", "-q", "-b", "main")
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "base")
@@ -215,6 +219,8 @@ class ApplyBasePrTest(unittest.TestCase):
                 shutil.copytree(tree / source, root / target,
                                 dirs_exist_ok=True)
         for source, target in (("bin/hm_startup", "bin/hm_startup"),
+                               ("etc/config_templates/log4j2.xml",
+                                "etc/config_templates/log4j2.xml"),
                                ("src/devicetypes/st_values.js",
                                 "www/config/st_values.js")):
             if (tree / source).is_file():
@@ -232,6 +238,7 @@ class ApplyBasePrTest(unittest.TestCase):
         write(root / "VERSION",
               f"VERSION={SYSTEM_VERSION}\nPRODUCT=testproduct\n"
               "PLATFORM=test\n")
+        (root / "var/run").mkdir(parents=True, exist_ok=True)
         shutil.rmtree(tree)
 
     def system(self, commit=None):
@@ -499,12 +506,120 @@ class ApplyBasePrTest(unittest.TestCase):
         self.assertEqual(snapshot(self.root), original)
         self.assertFalse((self.root / "usr/share/apply-base-pr").exists())
 
+    def test_binary_file_which_differs_is_rejected(self):
+        self.pull_request(1, self.other_changes)
+        # the sources of the system hold another file than the pull request
+        # replaces
+        (self.repo / "opt/HMServer/HMServer.jar").write_bytes(b"PK\x00\x03new")
+        git(self.repo, "commit", "-q", "-a", "-m", "newer base")
+        original = self.system(git(self.repo, "rev-parse", "HEAD"))
+
+        result = self.run_script("-y", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("binary file which differs", result.stderr)
+        self.assertIn("opt/HMServer/HMServer.jar", result.stderr)
+        self.assertEqual(snapshot(self.root), original)
+
+    def test_added_file_with_another_mode_is_not_skipped(self):
+        def changes(repo):
+            write(repo / "src/webui/www/config/tool.cgi",
+                  "#!/bin/tclsh\nputs tool\n", 0o755)
+
+        self.system()
+        head = self.pull_request(1, changes)
+        write(self.root / "www/config/tool.cgi", "#!/bin/tclsh\nputs tool\n")
+        changed = snapshot(self.root)
+
+        result = self.run_script("-y", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("exists although", result.stderr)
+        self.assertEqual(snapshot(self.root), changed)
+
+        self.run_script("-y", "--force", "1", check=True)
+        self.assertEqual(snapshot(self.root), self.expected(head))
+        self.run_script("--revert", check=True)
+        self.assertEqual(snapshot(self.root), changed)
+
+    def test_pull_request_without_files_replaces_the_earlier_run(self):
+        def changes(repo):
+            (repo / "src/webui/CHANGELOG.md").write_text("# Changes\n\n- x\n")
+
+        original = self.system()
+        self.pull_request(1, self.webui_changes)
+        self.pull_request(2, changes)
+        self.run_script("-y", "1", check=True)
+
+        result = self.run_script("-n", "2", check=True)
+        self.assertIn("earlier run", result.stdout)
+        self.assertNotEqual(snapshot(self.root), original)
+
+        result = self.run_script("-y", "2", check=True)
+        self.assertIn("original files again", result.stdout)
+        self.assertEqual(snapshot(self.root), original)
+        self.assertIn("No pull requests",
+                      self.run_script("--status", check=True).stdout)
+
+    def test_only_one_run_at_a_time(self):
+        self.system()
+        head = self.pull_request(1, self.webui_changes)
+        lock = self.root / "var/run/apply-base-pr.lock"
+
+        # held by a running process
+        write(lock / "pid", f"{os.getpid()}\n")
+        locked = snapshot(self.root)
+        for args in (("-y", "1"), ("--revert",)):
+            result = self.run_script(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(str(lock), result.stderr)
+            self.assertEqual(snapshot(self.root), locked)
+        self.run_script("-n", "1", check=True)
+
+        # left behind by a process which does not exist any more
+        finished = subprocess.Popen(["true"])
+        finished.wait()
+        (lock / "pid").write_text(f"{finished.pid}\n")
+        self.run_script("-y", "1", check=True)
+        self.assertEqual(snapshot(self.root), self.expected(head))
+        self.assertFalse(lock.exists())
+
+    def test_template_of_hmserver(self):
+        def changes(repo):
+            (repo / "etc/config_templates/log4j2.xml").write_text(
+                "<Configuration status=\"warn\"/>\n")
+
+        original = self.system()
+        head = self.pull_request(1, changes)
+        result = self.run_script("-y", "1", check=True)
+        self.assertIn("HMServer has to be restarted", result.stdout)
+        self.assertEqual(snapshot(self.root), self.expected(head))
+        result = self.run_script("--revert", check=True)
+        self.assertIn("HMServer has to be restarted", result.stdout)
+        self.assertEqual(snapshot(self.root), original)
+
+    def test_directory_in_place_of_a_file_to_restore(self):
+        original = self.system()
+        self.pull_request(1, self.webui_changes)
+        self.run_script("-y", "1", check=True)
+        (self.root / "www/config/old.cgi").mkdir()
+        saved = self.root / "usr/share/apply-base-pr/backup/www/config/old.cgi"
+
+        result = self.run_script("--revert")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("a directory is in the place", result.stderr)
+        self.assertTrue(saved.is_file())
+        self.assertEqual(list((self.root / "www/config/old.cgi").iterdir()),
+                         [])
+
+        (self.root / "www/config/old.cgi").rmdir()
+        self.run_script("--revert", check=True)
+        self.assertEqual(snapshot(self.root), original)
+
     def test_sources_of_the_system(self):
         self.system()
         head = self.pull_request(1, self.other_changes)
         expected = self.expected(head)
         del expected["etc/openccu-base-version"]
-        shutil.rmtree(self.root / "etc")
+        (self.root / "etc/openccu-base-version").unlink()
         mk = "buildroot-external/package/openccu-base/openccu-base.mk"
         content = ("OPENCCU_BASE_COMPAT_VERSION = 9.87.6\n"
                    f"OPENCCU_BASE_VERSION = {self.base}\n")

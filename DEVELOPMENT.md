@@ -41,7 +41,7 @@ The script downloads the OpenCCU-Base sources the system was built from (about 1
 
 Limits:
 
-- Use it on test systems only. The code of a pull request is not reviewed and runs with root permissions.
+- Use it on test systems only. The code of a pull request is not reviewed and runs with root permissions. This already holds for `-n` and before the confirmation: the files to install are generated with the scripts and sources of the pull request.
 - Changes to compiled programs and to the device descriptions (`src/devicetypes/rftypes`, `src/devicetypes/hs485types`) cannot be applied. The script names them and stops; `--partial` applies the rest of such a pull request.
 - A pull request which no longer applies to the sources of the system (for example because it conflicts with a change merged since) is rejected. It has to be rebased first, or the system needs a newer snapshot.
 - Reload the WebUI without the browser cache after a change (Ctrl+F5).
