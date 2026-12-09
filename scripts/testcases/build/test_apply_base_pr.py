@@ -582,15 +582,17 @@ class ApplyBasePrTest(unittest.TestCase):
         self.assertEqual(snapshot(self.root), self.expected(head))
         self.assertFalse(lock.exists())
 
-        # another run is taking over such a lock
-        write(lock / "pid", f"{finished.pid}\n")
-        recover = lock.with_name(lock.name + ".recover")
-        recover.mkdir()
+        # another run is taking the lock at this moment
+        guard = lock.with_name(lock.name + ".guard")
+        guard.mkdir()
         applied = snapshot(self.root)
         result = self.run_script("--revert")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(str(recover), result.stderr)
+        self.assertIn(str(guard), result.stderr)
         self.assertEqual(snapshot(self.root), applied)
+        guard.rmdir()
+        self.run_script("--revert", check=True)
+        self.assertFalse(guard.exists())
 
     def test_template_of_hmserver(self):
         def changes(repo):
