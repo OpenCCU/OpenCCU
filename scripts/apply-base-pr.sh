@@ -123,24 +123,39 @@ acquire_lock() {
   [ -n "${dir}" ] || return 0
   lock="${dir}/${SCRIPT_NAME%.sh}.lock"
 
-  if ! mkdir "${lock}" 2>/dev/null; then
-    pid=$(cat "${lock}/pid" 2>/dev/null)
-    case "${pid}" in
-      '' | *[!0-9]*)
-        die "another run of this script holds the lock ${lock}
-       (remove that directory if no other run is active)"
-        ;;
-    esac
-    if kill -0 "${pid}" 2>/dev/null; then
-      die "another run of this script is active (process ${pid}, lock ${lock})"
-    fi
-    # left behind by a run which was killed
-    rm -f "${lock}/pid"
-    rmdir "${lock}" 2>/dev/null
-    mkdir "${lock}" 2>/dev/null || die "cannot create the lock ${lock}"
+  if mkdir "${lock}" 2>/dev/null; then
+    echo "$$" >"${lock}/pid"
+    LOCK="${lock}"
+    return 0
   fi
+
+  # Only one run at a time looks at the lock of another run: two of them
+  # taking over the lock of a killed run would remove each other's lock.
+  mkdir "${lock}.recover" 2>/dev/null ||
+    die "another run of this script holds the lock ${lock}
+       (remove ${lock}.recover if no other run is active)"
+  pid=$(cat "${lock}/pid" 2>/dev/null)
+  case "${pid}" in
+    '' | *[!0-9]*)
+      rmdir "${lock}.recover"
+      die "another run of this script holds the lock ${lock}
+       (remove that directory if no other run is active)"
+      ;;
+  esac
+  if kill -0 "${pid}" 2>/dev/null; then
+    rmdir "${lock}.recover"
+    die "another run of this script is active (process ${pid}, lock ${lock})"
+  fi
+  # left behind by a run which was killed
+  rm -f "${lock}/pid"
+  rmdir "${lock}" 2>/dev/null
+  if ! mkdir "${lock}" 2>/dev/null; then
+    rmdir "${lock}.recover"
+    die "cannot create the lock ${lock}"
+  fi
+  echo "$$" >"${lock}/pid"
   LOCK="${lock}"
-  echo "$$" >"${LOCK}/pid"
+  rmdir "${lock}.recover"
 }
 
 usage() {
@@ -1556,6 +1571,11 @@ cmd_apply() {
   if ! apply_delta; then
     warn "installing the files failed, restoring the originals"
     restore_system || die "not all files could be restored, see ${STATE_DIR}"
+    if [ -f "${WORK}/reverted" ]; then
+      # the files of the earlier run are gone, their services still use them
+      restart_services "${WORK}/reverted"
+      die "the pull requests were not applied, the system holds its original files again"
+    fi
     die "nothing was changed"
   fi
   logger -t apply-base-pr "applied pull requests of ${BASE_REPO}: ${prs}" 2>/dev/null

@@ -582,6 +582,16 @@ class ApplyBasePrTest(unittest.TestCase):
         self.assertEqual(snapshot(self.root), self.expected(head))
         self.assertFalse(lock.exists())
 
+        # another run is taking over such a lock
+        write(lock / "pid", f"{finished.pid}\n")
+        recover = lock.with_name(lock.name + ".recover")
+        recover.mkdir()
+        applied = snapshot(self.root)
+        result = self.run_script("--revert")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(recover), result.stderr)
+        self.assertEqual(snapshot(self.root), applied)
+
     def test_template_of_hmserver(self):
         def changes(repo):
             (repo / "etc/config_templates/log4j2.xml").write_text(
@@ -594,6 +604,25 @@ class ApplyBasePrTest(unittest.TestCase):
         self.assertEqual(snapshot(self.root), self.expected(head))
         result = self.run_script("--revert", check=True)
         self.assertIn("HMServer has to be restarted", result.stdout)
+        self.assertEqual(snapshot(self.root), original)
+
+    def test_failed_installation_after_an_earlier_run(self):
+        def changes(repo):
+            (repo / "etc/config_templates/log4j2.xml").write_text(
+                "<Configuration status=\"warn\"/>\n")
+
+        self.system()
+        self.pull_request(1, self.webui_changes)
+        self.pull_request(2, changes)
+        (self.root / "www/img/new.png").mkdir(parents=True)
+        original = snapshot(self.root)
+        self.run_script("-y", "2", check=True)
+
+        # the earlier run is reverted, its service has to follow
+        result = self.run_script("-y", "--force", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("HMServer has to be restarted", result.stdout)
+        self.assertIn("were not applied", result.stderr)
         self.assertEqual(snapshot(self.root), original)
 
     def test_directory_in_place_of_a_file_to_restore(self):
