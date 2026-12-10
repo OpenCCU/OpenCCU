@@ -57,6 +57,9 @@ def git(repo, *args, binary=False):
     # a caller like a git hook names its own repository in the environment
     env = {name: value for name, value in os.environ.items()
            if not name.startswith("GIT_")}
+    # the settings of the user must not change the format of the diffs
+    env.update({"GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_SYSTEM": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
     result = subprocess.run(
         ["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
          "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", *args],
@@ -524,6 +527,20 @@ class ApplyBasePrTest(unittest.TestCase):
         merged = git(self.repo, "rev-parse", "HEAD")
         git(self.repo, "checkout", "-q", "main")
         self.assertEqual(snapshot(self.root), self.expected(merged))
+
+    def test_deleted_file_with_other_content_is_kept(self):
+        self.pull_request(1, self.webui_changes)
+        # the pull request deletes this file, the system has more lines
+        with open(self.repo / "src/webui/www/config/old.cgi", "a") as cgi:
+            cgi.write("puts newer\n")
+        git(self.repo, "commit", "-q", "-a", "-m", "newer base")
+        original = self.system(git(self.repo, "rev-parse", "HEAD"))
+
+        result = self.run_script("-y", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("deletes a file which has other content", result.stderr)
+        self.assertIn("src/webui/www/config/old.cgi", result.stderr)
+        self.assertEqual(snapshot(self.root), original)
 
     def test_changes_which_cannot_be_applied(self):
         def changes(repo):

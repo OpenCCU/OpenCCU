@@ -66,6 +66,7 @@ ARCHIVE=""
 ARCHIVE_PREFIX=""
 REMOUNTED=0
 LOCK=""
+GUARD=""
 
 ################################################################################
 # output and cleanup
@@ -109,6 +110,15 @@ cleanup() {
     rmdir "${LOCK}" 2>/dev/null
     LOCK=""
   fi
+  release_guard
+}
+
+# release_guard: removes the guard of acquire_lock, if this run created it
+release_guard() {
+  if [ -n "${GUARD}" ]; then
+    rmdir "${GUARD}" 2>/dev/null
+    GUARD=""
+  fi
 }
 
 # acquire_lock: only one run at a time may change the system and the saved
@@ -127,33 +137,38 @@ acquire_lock() {
   # run, until its process id is in the lock. Otherwise a run which takes
   # over the lock of a killed run could remove the lock another run just
   # created.
-  mkdir "${lock}.guard" 2>/dev/null ||
+  # A run which is stopped removes its guard (see cleanup). No signal may
+  # stop it between the two commands which create the guard and note it.
+  trap '' INT TERM HUP
+  if mkdir "${lock}.guard" 2>/dev/null; then
+    GUARD="${lock}.guard"
+  fi
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  [ -n "${GUARD}" ] ||
     die "another run of this script is taking the lock ${lock}
        (remove ${lock}.guard if no other run is active)"
   if ! mkdir "${lock}" 2>/dev/null; then
     pid=$(cat "${lock}/pid" 2>/dev/null)
     case "${pid}" in
       '' | *[!0-9]*)
-        rmdir "${lock}.guard"
         die "another run of this script holds the lock ${lock}
        (remove that directory if no other run is active)"
         ;;
     esac
     if kill -0 "${pid}" 2>/dev/null; then
-      rmdir "${lock}.guard"
       die "another run of this script is active (process ${pid}, lock ${lock})"
     fi
     # left behind by a run which was killed
     rm -f "${lock}/pid"
     rmdir "${lock}" 2>/dev/null
     if ! mkdir "${lock}" 2>/dev/null; then
-      rmdir "${lock}.guard"
       die "cannot create the lock ${lock}"
     fi
   fi
   echo "$$" >"${lock}/pid"
   LOCK="${lock}"
-  rmdir "${lock}.guard"
+  release_guard
 }
 
 usage() {
@@ -1085,6 +1100,11 @@ apply_pr_to_tree() {
     [ "${pr}" = "${want}" ] || continue
     if [ "${status}" = "D" ]; then
       [ "${bin}" -eq 1 ] && check_binary "${pr}" "${seq}" "${WORK}/pr/${old}" "${old}"
+      # the changes of the pull request removed its lines, others are left
+      # if the file of this system has more than the one it deletes
+      [ "${bin}" -eq 1 ] || [ ! -s "${WORK}/pr/${old}" ] ||
+        die "pull request #${pr} deletes a file which has other content in the sources of this system: ${old}
+       (the pull request needs a rebase or this system is too old for it)"
       rm -f "${WORK}/pr/${old}"
       continue
     fi
