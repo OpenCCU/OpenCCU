@@ -60,6 +60,8 @@ RESTART=1
 KEEP=0
 VERBOSE=0
 PRS=""
+# the generators (webui, tcl) which wait for the confirmation, see generator_code
+DEFERRED=""
 
 WORK=""
 ARCHIVE=""
@@ -201,8 +203,10 @@ Options:
   -V, --version     show the version of this script
 
 Use it on test systems only: the code of a pull request is not reviewed and
-runs with root permissions. Its generators already run to list the files, so
-this also holds for --dry-run and before the confirmation.
+runs with root permissions. None of it runs for --dry-run or before the
+confirmation. If a pull request changes code which creates files of the
+system, these files are created and compared after the confirmation, or
+right away with --yes.
 EOF
 }
 
@@ -375,6 +379,41 @@ classify() {
 # outside of it are added by webui_list_inputs
 GEN_WEBUI_INPUTS="src/webui/www_source src/webui/www/config/stringtable_de.txt src/devicetypes/st_values.js"
 GEN_TCL_INPUTS="src/tcl_homematic"
+# the files the generators create, below the root of the system
+GEN_WEBUI_OUTPUTS="www/webui/webui.js www/webui/style.css www/config/devdescr/DEVDB.tcl"
+GEN_TCL_OUTPUTS="usr/lib/tcl8.6/homematic/homematic.tcl usr/lib/tcl8.6/homematic/pkgIndex.tcl"
+
+# The generators run some files of the sources as code: their own scripts,
+# the device descriptions they load with "source", and two lists. Tcl runs an
+# entry of resources.txt which begins with "|" as a command when the generator
+# opens it, and the entries of files.txt are the arguments of a command line.
+# All other files are only read.
+#
+# A pull request which adds, changes or removes one of these files brings code
+# which runs while the files to install are generated. That code is not run
+# without the consent of the user: not for --dry-run and not before the
+# confirmation (see stage_pull_requests and stage_deferred). Keep this list in
+# line with the generators of OpenCCU-Base.
+#
+# generator_code <source tree> <webui|tcl>: lists these files of a source tree
+generator_code() {
+  (
+    cd "$1" || exit 1
+    case "$2" in
+      webui)
+        if [ -d src/webui/www_source ]; then
+          find src/webui/www_source ! -type d -name '*.tcl'
+        fi
+        echo "src/webui/www_source/resources.txt"
+        ;;
+      tcl)
+        echo "src/tcl_homematic/create_homematic_tcl.tcl"
+        echo "src/tcl_homematic/stripcomments.tcl"
+        echo "src/tcl_homematic/files.txt"
+        ;;
+    esac
+  )
+}
 
 ################################################################################
 # generators, the counterpart of the asset targets of OpenCCU-Base
@@ -1303,10 +1342,46 @@ prepare_trees() {
 ################################################################################
 # difference between the original and the patched files
 
-# stage_tree <source tree> <output root>: the files of the source tree as
-# the build installs them, limited to the files the pull requests concern
+# pull_request_code <webui|tcl>: prints the files generator_code lists which
+# the pull requests add, change or remove
+pull_request_code() {
+  local path
+
+  {
+    generator_code "${WORK}/base" "$1"
+    generator_code "${WORK}/pr" "$1"
+  } | sort -u | while IFS= read -r path; do
+    if [ ! -e "${WORK}/base/${path}" ] && [ ! -e "${WORK}/pr/${path}" ]; then
+      continue
+    fi
+    cmp -s "${WORK}/base/${path}" "${WORK}/pr/${path}" || printf '%s\n' "${path}"
+  done
+}
+
+# generate_group <source tree> <output root> <webui|tcl>
+generate_group() {
+  case "$3" in
+    webui) generate_webui "$1" "$2" || die "cannot generate the WebUI files from ${1##*/}" ;;
+    tcl) generate_tcl "$1" "$2" || die "cannot generate the Homematic Tcl package from ${1##*/}" ;;
+  esac
+}
+
+# generated_files <webui|tcl>: prints the files the generator creates
+generated_files() {
+  # shellcheck disable=SC2086
+  case "$1" in
+    webui) printf '%s\n' ${GEN_WEBUI_OUTPUTS} ;;
+    tcl) printf '%s\n' ${GEN_TCL_OUTPUTS} ;;
+  esac
+}
+
+# stage_tree <source tree> <output root> [<generators to leave out>]: the
+# files of the source tree as the build installs them, limited to the files
+# the pull requests concern. In place of the files of a generator which is
+# left out, the ones generated from the sources of the system are staged, so
+# they do not count as changed until stage_deferred replaces them.
 stage_tree() {
-  local src target
+  local src target group path
 
   mkdir -p "$2"
   if [ -s "${WORK}/static.map" ]; then
@@ -1324,13 +1399,36 @@ stage_tree() {
       fi
     done <"${WORK}/static.sorted"
   fi
-  if [ -e "${WORK}/need.webui" ]; then
-    generate_webui "$1" "$2" || die "cannot generate the WebUI files from ${1##*/}"
-  fi
-  if [ -e "${WORK}/need.tcl" ]; then
-    generate_tcl "$1" "$2" || die "cannot generate the Homematic Tcl package from ${1##*/}"
-  fi
+  for group in webui tcl; do
+    [ -e "${WORK}/need.${group}" ] || continue
+    case " ${3:-} " in
+      *" ${group} "*)
+        generated_files "${group}" | while IFS= read -r path; do
+          [ -f "${WORK}/stage-base/${path}" ] || continue
+          mkdir -p "$(dirname "$2/${path}")"
+          cp -p "${WORK}/stage-base/${path}" "$2/${path}" || exit 1
+        done || die "cannot copy the generated files"
+        ;;
+      *)
+        generate_group "$1" "$2" "${group}"
+        ;;
+    esac
+  done
   replace_placeholders "$2" || die "cannot set the version of the WebUI files"
+}
+
+# stage_deferred: generates the files stage_pull_requests left out, with the
+# code of the pull requests. Only called with the consent of the user.
+stage_deferred() {
+  local group
+
+  for group in ${DEFERRED}; do
+    generate_group "${WORK}/pr" "${WORK}/stage-pr" "${group}"
+  done
+  replace_placeholders "${WORK}/stage-pr" || die "cannot set the version of the WebUI files"
+  DEFERRED=""
+  compute_delta
+  verify_system
 }
 
 # compute_delta: writes ${WORK}/delta with the action (M modify, A add,
@@ -1676,11 +1774,32 @@ cmd_revert() {
   msg "    Reload the WebUI in your browser without its cache (Ctrl+F5)."
 }
 
+# verify_system: stops if the system does not hold the files which are to be
+# replaced, unless --force was given
+verify_system() {
+  check_system && return 0
+  if [ "${FORCE}" -eq 1 ]; then
+    warn "replacing these files as requested (--force)"
+  elif [ "${DRY_RUN}" -eq 0 ]; then
+    die "the system does not hold the expected files (changed by an addon or by hand?),
+       nothing was changed. Use --force to replace them anyway."
+  fi
+}
+
+# show_code: names the code of the pull requests which creates files
+show_code() {
+  local count
+
+  count=$(grep -c . "${WORK}/code")
+  head -n 10 "${WORK}/code" | sed 's/^/    /'
+  [ "${count}" -le 10 ] || msg "    ... and $((count - 10)) more"
+}
+
 # stage_pull_requests <pull requests>: generates the files of the system
 # without and with the pull requests and writes their differences to
 # ${WORK}/delta
 stage_pull_requests() {
-  local arg
+  local arg group
 
   if [ -e "${WORK}/need.webui" ]; then
     require_tools "${TCLSH}"
@@ -1700,20 +1819,59 @@ stage_pull_requests() {
   # shellcheck disable=SC2086
   prepare_trees $1
 
+  # Code of the pull requests which the generators would run waits for the
+  # consent of the user: --yes gives it, a dry run never does.
+  : >"${WORK}/code"
+  DEFERRED=""
+  for group in webui tcl; do
+    [ -e "${WORK}/need.${group}" ] || continue
+    pull_request_code "${group}" >"${WORK}/code.${group}"
+    [ -s "${WORK}/code.${group}" ] || continue
+    cat "${WORK}/code.${group}" >>"${WORK}/code"
+    if [ "${ASSUME_YES}" -eq 0 ] || [ "${DRY_RUN}" -eq 1 ]; then
+      DEFERRED="${DEFERRED} ${group}"
+    fi
+  done
+  DEFERRED=${DEFERRED# }
+  if [ -s "${WORK}/code" ] && [ -z "${DEFERRED}" ]; then
+    msg "The pull requests change code which creates files of this system."
+    msg "It is run now, as requested (--yes):"
+    show_code
+  fi
+
   info "Generating the files to install"
   stage_tree "${WORK}/base" "${WORK}/stage-base"
-  stage_tree "${WORK}/pr" "${WORK}/stage-pr"
+  stage_tree "${WORK}/pr" "${WORK}/stage-pr" "${DEFERRED}"
   compute_delta
 
   # The files are compared with the originals of the system, which after an
   # earlier run are the files that run saved.
-  if ! check_system; then
-    if [ "${FORCE}" -eq 1 ]; then
-      warn "replacing these files as requested (--force)"
-    elif [ "${DRY_RUN}" -eq 0 ]; then
-      die "the system does not hold the expected files (changed by an addon or by hand?),
-       nothing was changed. Use --force to replace them anyway."
-    fi
+  verify_system
+}
+
+# show_changes <unsupported>: lists the files to install
+show_changes() {
+  local count group path
+
+  count=$(grep -c . "${WORK}/delta")
+  if [ "${count}" -gt 0 ]; then
+    msg "Files to install (${count}):"
+    show_delta <"${WORK}/delta"
+    [ "${SHOW_DIFF}" -eq 1 ] && show_diff
+  elif [ -z "${DEFERRED}" ]; then
+    msg "The pull requests change no files of this system."
+    [ "$1" -eq 1 ] && msg "    Some of their changes could not be applied (see above)."
+  fi
+  if [ -n "${DEFERRED}" ]; then
+    msg "The pull requests change code which creates files of this system:"
+    show_code
+    msg "It only runs once the changes are confirmed. The files it creates are"
+    msg "not compared yet and may change as well:"
+    for group in ${DEFERRED}; do
+      generated_files "${group}" | while IFS= read -r path; do
+        msg "    /${path}"
+      done
+    done
   fi
 }
 
@@ -1772,14 +1930,7 @@ cmd_apply() {
   fi
 
   count=$(grep -c . "${WORK}/delta")
-  if [ "${count}" -eq 0 ]; then
-    msg "The pull requests change no files of this system."
-    [ "${unsupported}" -eq 1 ] && msg "    Some of their changes could not be applied (see above)."
-  else
-    msg "Files to install (${count}):"
-    show_delta <"${WORK}/delta"
-    [ "${SHOW_DIFF}" -eq 1 ] && show_diff
-  fi
+  show_changes "${unsupported}"
   if [ -f "${STATE_DIR}/manifest" ]; then
     msg "The pull requests of the earlier run are reverted first:"
     sed 's/^/    /' "${STATE_DIR}/pulls"
@@ -1789,7 +1940,7 @@ cmd_apply() {
     msg "Dry run: nothing was changed."
     return 0
   fi
-  if [ "${count}" -eq 0 ] && [ ! -f "${STATE_DIR}/manifest" ]; then
+  if [ "${count}" -eq 0 ] && [ ! -f "${STATE_DIR}/manifest" ] && [ -z "${DEFERRED}" ]; then
     return 0
   fi
 
@@ -1797,6 +1948,8 @@ cmd_apply() {
     msg ""
     msg "The code of these pull requests is not reviewed and runs with root"
     msg "permissions. Apply it to test systems only."
+    [ -z "${DEFERRED}" ] ||
+      msg "The code named above runs right after the confirmation."
     [ -t 0 ] || die "no terminal to ask for confirmation, use --yes to apply the changes"
     printf 'Apply the changes to this system? [y/N] '
     read -r arg || arg=""
@@ -1804,6 +1957,16 @@ cmd_apply() {
       y | Y | yes | YES | j | J) ;;
       *) die "aborted, nothing was changed" ;;
     esac
+  fi
+
+  if [ -n "${DEFERRED}" ]; then
+    info "Generating the files which need the code of the pull requests"
+    stage_deferred
+    count=$(grep -c . "${WORK}/delta")
+    show_changes "${unsupported}"
+    if [ "${count}" -eq 0 ] && [ ! -f "${STATE_DIR}/manifest" ]; then
+      return 0
+    fi
   fi
 
   make_writable

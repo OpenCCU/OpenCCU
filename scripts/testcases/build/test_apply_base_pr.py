@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pty
 import shutil
 import subprocess
 import tempfile
@@ -272,7 +273,8 @@ class ApplyBasePrTest(unittest.TestCase):
         shutil.rmtree(root)
         return result
 
-    def run_script(self, *args, check=False):
+    def run_script(self, *args, check=False, answer=None):
+        """Run the script, with answer as the reply typed at a terminal."""
         env = dict(os.environ)
         env.update({
             "PATH": self.path,
@@ -286,10 +288,19 @@ class ApplyBasePrTest(unittest.TestCase):
         options = []
         if args and args[0] not in ("--generate", "--status"):
             options = ["--workdir", str(self.work)]
-        result = subprocess.run(
-            [*self.shell, str(SCRIPT), *options, *args], env=env,
-            capture_output=True, text=True, errors="replace",
-            stdin=subprocess.DEVNULL)
+        stdin = subprocess.DEVNULL
+        if answer is not None:
+            terminal, stdin = pty.openpty()
+            os.write(terminal, f"{answer}\n".encode())
+        try:
+            result = subprocess.run(
+                [*self.shell, str(SCRIPT), *options, *args], env=env,
+                capture_output=True, text=True, errors="replace",
+                stdin=stdin)
+        finally:
+            if answer is not None:
+                os.close(terminal)
+                os.close(stdin)
         if check:
             self.assertEqual(result.returncode, 0,
                              result.stdout + result.stderr)
@@ -550,6 +561,74 @@ class ApplyBasePrTest(unittest.TestCase):
         self.assertIn("deletes a file which has other content", result.stderr)
         self.assertIn("src/webui/www/config/old.cgi", result.stderr)
         self.assertEqual(snapshot(self.root), original)
+
+    def code_changes(self, marker):
+        """Changes with code the generators run, which creates marker."""
+        def changes(repo):
+            source = repo / "src/webui/www_source"
+            with open(source / "create_webui_js.tcl", "a") as script:
+                script.write(f"close [open {{{marker}}} w]\n")
+            (source / "one.js").write_text("var one = 11;\n")
+            (repo / "src/webui/rega/www/pages/index.htm").write_text(
+                "<html>2</html>\n")
+        return changes
+
+    def test_code_of_a_pull_request_is_not_run_for_a_preview(self):
+        original = self.system()
+        marker = self.tmp / "marker"
+        self.pull_request(1, self.code_changes(marker))
+
+        def tcl_list(repo):
+            with open(repo / "src/tcl_homematic/files.txt", "a") as names:
+                names.write("pkgIndex.tcl\n")
+        self.pull_request(2, tcl_list)
+
+        result = self.run_script("--dry-run", "--diff", "1", "2", check=True)
+        self.assertFalse(marker.exists())
+        self.assertIn("change  /www/rega/pages/index.htm", result.stdout)
+        self.assertNotIn("change  /www/webui/webui.js", result.stdout)
+        self.assertIn("change code which creates files", result.stdout)
+        for name in ("    src/webui/www_source/create_webui_js.tcl\n",
+                     "    src/tcl_homematic/files.txt\n",
+                     "    /www/webui/webui.js\n",
+                     "    /usr/lib/tcl8.6/homematic/homematic.tcl\n"):
+            self.assertIn(name, result.stdout)
+        self.assertNotIn("one.js", result.stdout)
+        self.assertEqual(snapshot(self.root), original)
+
+        # the same without a terminal to confirm at, and with the answer no
+        for answer in (None, "n"):
+            result = self.run_script("1", answer=answer)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(marker.exists())
+            self.assertEqual(snapshot(self.root), original)
+
+    def test_code_of_a_pull_request_runs_after_the_confirmation(self):
+        original = self.system()
+        marker = self.tmp / "marker"
+        head = self.pull_request(1, self.code_changes(marker))
+
+        result = self.run_script("1", answer="y", check=True)
+        self.assertTrue(marker.exists())
+        self.assertIn("runs right after the confirmation", result.stdout)
+        # listed once the code has run
+        before, after = result.stdout.split("Apply the changes", 1)
+        self.assertNotIn("change  /www/webui/webui.js", before)
+        self.assertIn("change  /www/webui/webui.js", after)
+        self.assertEqual(snapshot(self.root), self.expected(head))
+        self.assertIn("var one = 11;",
+                      (self.root / "www/webui/webui.js").read_text())
+
+        self.run_script("--revert", check=True)
+        self.assertEqual(snapshot(self.root), original)
+        marker.unlink()
+
+        result = self.run_script("--yes", "1", check=True)
+        self.assertTrue(marker.exists())
+        self.assertIn("It is run now, as requested (--yes)", result.stdout)
+        self.assertIn("    src/webui/www_source/create_webui_js.tcl\n",
+                      result.stdout)
+        self.assertEqual(snapshot(self.root), self.expected(head))
 
     def test_changes_which_cannot_be_applied(self):
         def changes(repo):
