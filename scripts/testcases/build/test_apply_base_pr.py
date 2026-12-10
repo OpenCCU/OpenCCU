@@ -174,10 +174,16 @@ class ApplyBasePrTest(unittest.TestCase):
         self.base = git(repo, "rev-parse", "HEAD")
         self.pulls = {}
 
-    def pull_request(self, number, changes, base=None, compare=True):
-        """Create a branch with the changes and publish it as pull request."""
+    def pull_request(self, number, changes, base=None, compare=True,
+                     target=None):
+        """Create a branch with the changes and publish it as pull request.
+
+        The branch starts at base. target is the newest commit of the branch
+        the pull request is made for, if that one has changed since.
+        """
         repo = self.repo
         base = base or self.base
+        target = target or base
         git(repo, "checkout", "-q", "-b", f"pr{number}", base)
         changes(repo)
         git(repo, "add", "-A")
@@ -189,9 +195,9 @@ class ApplyBasePrTest(unittest.TestCase):
               json.dumps({"title": f"change {number}\t\u001b[31m",
                           "user": {"login": "tester"}, "state": "open",
                           "merged": False, "head": {"sha": head},
-                          "base": {"sha": base}}))
+                          "base": {"sha": target}}))
         if compare:
-            write(self.web / "repos" / REPO / f"compare/{base}...{head}",
+            write(self.web / "repos" / REPO / f"compare/{target}...{head}",
                   json.dumps({"merge_base_commit": {"sha": base}}))
             self.export(base, self.web / REPO / base)
         self.export(head, self.web / REPO / head)
@@ -493,12 +499,15 @@ class ApplyBasePrTest(unittest.TestCase):
 
     def test_change_follows_its_lines(self):
         path, base = self.repeated_blocks()
-        self.pull_request(1, self.first_block_changes, base)
         # the system has a new first block with the same lines, the block
         # the pull request changes moved down
         path.write_text("// new\n" + self.BLOCK + "// old\n" + path.read_text())
         git(self.repo, "commit", "-q", "-a", "-m", "new first block")
-        self.system(git(self.repo, "rev-parse", "HEAD"))
+        newer = git(self.repo, "rev-parse", "HEAD")
+        # the branch of the pull request has that change as well, the pull
+        # request was made before it
+        self.pull_request(1, self.first_block_changes, base, target=newer)
+        self.system(newer)
 
         result = self.run_script("-y", "1", check=True)
         self.assertNotIn("could not compare", result.stderr)
