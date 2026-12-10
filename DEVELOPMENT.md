@@ -43,7 +43,7 @@ Limits:
 
 - Use it on test systems only. The code of a pull request is not reviewed and runs with root permissions. This already holds for `-n` and before the confirmation: the files to install are generated with the scripts and sources of the pull request.
 - Changes to compiled programs and to the device descriptions (`src/devicetypes/rftypes`, `src/devicetypes/hs485types`) cannot be applied. The script names them and stops; `--partial` applies the rest of such a pull request.
-- A pull request which no longer applies to the sources of the system (for example because it conflicts with a change merged since) is rejected. It has to be rebased first, or the system needs a newer snapshot.
+- A pull request which no longer applies to the sources of the system (for example because it conflicts with a change merged since) is rejected. It has to be rebased first, or the system needs a newer snapshot. Where the sources of the system differ from the ones the pull request was made for, the script compares both files and changes the lines the pull request changes, not other lines which look the same. It asks the GitHub API for the files to compare with (set `GITHUB_TOKEN` if the limit for anonymous requests is reached). Without them it applies a change where its lines are found and names the files with a warning.
 - Reload the WebUI without the browser cache after a change (Ctrl+F5).
 
 The image records the OpenCCU-Base revision it was built from in `/etc/openccu-base-version`. On a system without that file the script looks the revision up in this repository using `/VERSION`; `--base <commit>` sets it by hand.

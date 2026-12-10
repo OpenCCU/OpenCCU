@@ -662,18 +662,29 @@ plan_pr() {
   done <"${dir}/index"
 }
 
-# apply_patches <job file>: applies patches to files. Every line of the job
-# file holds a patch, the file to change and its name for messages, separated
-# by tabs.
+# apply_patches <job file> check|apply: applies patches to files. Every line
+# of the job file holds a patch, the file to change, its name for messages and
+# its name before the pull request, separated by tabs. Next to the patch
+# "NNNN.patch" the file "blobs" names the content the pull request changes
+# (its git blob id) and "NNNN.orig" may hold that content.
 #
 # BusyBox patch fails on hunks git applies (it cannot go back in a file after
-# a partial match of repeated lines), so the hunks are applied here: at the
-# position they name or, if the file has changed above it, at the nearest
-# position where all their lines match. The files are handled as bytes, which
-# keeps their encoding and line endings.
+# a partial match of repeated lines), so the hunks are applied here. The files
+# are handled as bytes, which keeps their encoding and line endings.
+#
+# A hunk only says which lines it expects, and lines repeat. To change the
+# place the pull request changes and no other, a hunk is applied
+# - at the position it names, if the file is the one the pull request changes
+# - otherwise where the lines of that file are found in the file of this
+#   system, comparing both files as a whole ("NNNN.orig" is needed for that;
+#   "check" prints the patches and old names of the files it is needed for)
+# - at the nearest position where all its lines match, if that file is not
+#   available or differs in more than 2000 lines: this can be another place
+#   with the same lines, so it is reported
 apply_patches() {
   "${NODE}" -e '
     const fs = require("fs");
+    const crypto = require("crypto");
 
     function parse(patch) {
       const rows = patch.split("\n");
@@ -729,21 +740,150 @@ apply_patches() {
       return hunks;
     }
 
-    function apply(patchFile, file) {
-      const hunks = parse(fs.readFileSync(patchFile, "latin1"));
-      const text = fs.readFileSync(file, "latin1");
+    function blobId(data) {
+      const hash = crypto.createHash("sha1");
+      hash.update("blob " + data.length + "\0");
+      hash.update(data);
+      return hash.digest("hex");
+    }
+
+    // the blob id the pull request names for the file of a patch ("" if none)
+    function expectedBlob(patchFile) {
+      const match = /^(.*)\/(\d+)\.patch$/.exec(patchFile);
+      if (!match || !fs.existsSync(match[1] + "/blobs")) {
+        return "";
+      }
+      for (const row of fs.readFileSync(match[1] + "/blobs", "latin1").split("\n")) {
+        const [seq, blob] = row.split("\t");
+        if (seq === match[2] && /^[0-9a-f]+$/.test(blob) && !/^0+$/.test(blob)) {
+          return blob;
+        }
+      }
+      return "";
+    }
+
+    function splitLines(text) {
       const lines = text.split("\n");
       let noEol = true;
       if (lines[lines.length - 1] === "") {
         lines.pop();
         noEol = false;
       }
+      return { lines, noEol };
+    }
+
+    // For every line of a: the index of the same line in b, or -1 if b does
+    // not have it (shortest edit script, E. W. Myers 1986). Returns null if
+    // the files differ too much to be compared.
+    function align(a, b) {
+      const map = new Array(a.length).fill(-1);
+      let head = 0;
+      while (head < a.length && head < b.length && a[head] === b[head]) {
+        map[head] = head;
+        head++;
+      }
+      let tail = 0;
+      while (tail < a.length - head && tail < b.length - head &&
+             a[a.length - 1 - tail] === b[b.length - 1 - tail]) {
+        map[a.length - 1 - tail] = b.length - 1 - tail;
+        tail++;
+      }
+      const n = a.length - head - tail;
+      const m = b.length - head - tail;
+      if (n === 0 || m === 0) {
+        return map;
+      }
+      const limit = Math.min(n + m, 2000);
+      const v = new Int32Array(2 * limit + 3);
+      const trace = [];
+      let found = -1;
+      for (let d = 0; d <= limit && found < 0; d++) {
+        for (let k = -d; k <= d; k += 2) {
+          let x;
+          if (k === -d || (k !== d && v[limit + k - 1] < v[limit + k + 1])) {
+            x = v[limit + k + 1];
+          } else {
+            x = v[limit + k - 1] + 1;
+          }
+          let y = x - k;
+          while (x < n && y < m && a[head + x] === b[head + y]) {
+            x++;
+            y++;
+          }
+          v[limit + k] = x;
+          if (x >= n && y >= m) {
+            found = d;
+            break;
+          }
+        }
+        trace.push(v.slice(limit - d, limit + d + 1));
+      }
+      if (found < 0) {
+        return null;
+      }
+      let x = n;
+      let y = m;
+      for (let d = found; d >= 0; d--) {
+        const k = x - y;
+        let prevX = 0;
+        let midX = 0;
+        if (d > 0) {
+          const prev = trace[d - 1];
+          const at = (kk) => prev[kk + d - 1];
+          if (k === -d || (k !== d && at(k - 1) < at(k + 1))) {
+            prevX = at(k + 1);
+            midX = prevX;
+          } else {
+            prevX = at(k - 1);
+            midX = prevX + 1;
+          }
+        }
+        while (x > midX) {
+          x--;
+          y--;
+          map[head + x] = head + y;
+        }
+        if (d > 0) {
+          const prevK = midX === prevX ? k + 1 : k - 1;
+          x = prevX;
+          y = prevX - prevK;
+        }
+      }
+      return map;
+    }
+
+    function inspect(patchFile, file) {
+      const want = expectedBlob(patchFile);
+      const data = fs.readFileSync(file);
+      const result = { want, same: want !== "" && blobId(data).startsWith(want), orig: null };
+      const origFile = patchFile.replace(/\.patch$/, ".orig");
+      if (!result.same && want !== "" && fs.existsSync(origFile)) {
+        const orig = fs.readFileSync(origFile);
+        if (blobId(orig).startsWith(want)) {
+          result.orig = orig.toString("latin1");
+        }
+      }
+      return result;
+    }
+
+    function apply(patchFile, file, name) {
+      const hunks = parse(fs.readFileSync(patchFile, "latin1"));
+      const state = inspect(patchFile, file);
+      const { lines, noEol: fileNoEol } = splitLines(fs.readFileSync(file, "latin1"));
+      let noEol = fileNoEol;
+      let map = null;
+      if (state.orig !== null) {
+        map = align(splitLines(state.orig).lines, lines);
+      }
+      if (map === null && !state.same && state.want !== "") {
+        unchecked.push(name);
+      }
       const out = [];
       let pos = 0;
       let offset = 0;
       hunks.forEach((hunk, index) => {
         const size = hunk.oldLines.length;
-        const expected = (size === 0 ? hunk.start : hunk.start - 1) + offset;
+        const named = size === 0 ? hunk.start : hunk.start - 1;
         const matches = (at) => {
           if (at < pos || at + size > lines.length) {
             return false;
@@ -760,11 +900,32 @@ apply_patches() {
           return !hunk.oldNoEol;
         };
         let at = -1;
-        for (let distance = 0; distance <= lines.length && at < 0; distance++) {
-          if (matches(expected - distance)) {
-            at = expected - distance;
-          } else if (matches(expected + distance)) {
-            at = expected + distance;
+        if (state.same) {
+          at = matches(named) ? named : -1;
+        } else if (map !== null) {
+          // every line of the hunk has to be there, unchanged and in a row
+          if (size === 0) {
+            at = lines.length === 0 ? 0 : -1;
+          } else if (named + size <= map.length && map[named] >= 0) {
+            at = map[named];
+            for (let k = 1; k < size; k++) {
+              if (map[named + k] !== at + k) {
+                at = -1;
+                break;
+              }
+            }
+            if (at >= 0 && !matches(at)) {
+              at = -1;
+            }
+          }
+        } else {
+          const expected = named + offset;
+          for (let distance = 0; distance <= lines.length && at < 0; distance++) {
+            if (matches(expected - distance)) {
+              at = expected - distance;
+            } else if (matches(expected + distance)) {
+              at = expected + distance;
+            }
           }
         }
         if (at < 0) {
@@ -777,7 +938,7 @@ apply_patches() {
           out.push(line);
         }
         pos = at + size;
-        offset = at - (size === 0 ? hunk.start : hunk.start - 1);
+        offset = at - named;
         if (pos === lines.length) {
           noEol = hunk.newNoEol;
         }
@@ -788,21 +949,81 @@ apply_patches() {
       fs.writeFileSync(file, out.join("\n") + (out.length > 0 && !noEol ? "\n" : ""), "latin1");
     }
 
+    const check = process.argv[2] === "check";
+    const unchecked = [];
     let failed = false;
     for (const job of fs.readFileSync(process.argv[1], "latin1").split("\n")) {
       if (job === "") {
         continue;
       }
-      const [patchFile, file, name] = job.split("\t");
+      const [patchFile, file, name, oldName] = job.split("\t");
       try {
-        apply(patchFile, file);
+        if (check) {
+          const state = inspect(patchFile, file);
+          if (!state.same && state.want !== "" && state.orig === null) {
+            console.log(patchFile + "\t" + oldName);
+          }
+        } else {
+          apply(patchFile, file, name);
+        }
       } catch (error) {
         console.error("    " + name + ": " + error.message);
         failed = true;
       }
     }
+    if (unchecked.length > 0) {
+      console.error("WARNING: could not compare these files with the ones the pull request " +
+                    "changes, their changes are applied where the changed lines are found:");
+      for (const name of unchecked) {
+        console.error("    " + name);
+      }
+    }
     process.exit(failed ? 1 : 0);
-  ' "$1"
+  ' "$1" "$2"
+}
+
+# merge_base <number>: prints the commit the changes of the pull request
+# refer to, which is the last one it has in common with its target branch
+merge_base() {
+  local dir="${WORK}/pr-$1" base head sha
+
+  if [ -f "${dir}/merge-base" ]; then
+    cat "${dir}/merge-base"
+    return 0
+  fi
+  have jq && [ -s "${dir}/json" ] || return 1
+  base=$(jq -r '.base.sha // ""' "${dir}/json" 2>/dev/null)
+  head=$(cat "${dir}/head")
+  case "${base}${head}" in
+    '' | *[!0-9a-f]*) return 1 ;;
+  esac
+  [ "${#base}" -eq 40 ] && [ "${#head}" -eq 40 ] || return 1
+  fetch "${API_URL}/repos/${BASE_REPO}/compare/${base}...${head}" "${dir}/compare" api 2>/dev/null ||
+    return 1
+  sha=$(jq -r '.merge_base_commit.sha // ""' "${dir}/compare" 2>/dev/null)
+  rm -f "${dir}/compare"
+  case "${sha}" in
+    '' | *[!0-9a-f]*) return 1 ;;
+  esac
+  [ "${#sha}" -eq 40 ] || return 1
+  echo "${sha}" >"${dir}/merge-base"
+  echo "${sha}"
+}
+
+# fetch_originals <number> <list>: downloads the files the pull request
+# changes as it found them, for the patches and file names of the list
+# (apply_patches reports the files which could not be downloaded)
+fetch_originals() {
+  local base patchfile old orig
+
+  base=$(merge_base "$1") || base=""
+  while IFS="${TAB}" read -r patchfile old; do
+    [ -n "${base}" ] || break
+    orig="${patchfile%.patch}.orig"
+    if ! fetch "${RAW_URL}/${BASE_REPO}/${base}/$(urlencode_path "${old}")" "${orig}" 2>/dev/null; then
+      rm -f "${orig}"
+    fi
+  done <"$2"
 }
 
 # apply_pr_to_tree <number>: applies the planned changes to ${WORK}/pr
@@ -843,11 +1064,19 @@ apply_pr_to_tree() {
         ;;
     esac
     if [ "${bin}" -eq 0 ] && [ -f "${patchfile}" ]; then
-      printf '%s\t%s\t%s\n' "${patchfile}" "${WORK}/pr/${new}" "${new}" >>"${WORK}/patch.jobs"
+      printf '%s\t%s\t%s\t%s\n' "${patchfile}" "${WORK}/pr/${new}" "${new}" "${old}" \
+        >>"${WORK}/patch.jobs"
     fi
   done <"${WORK}/plan"
 
-  if [ -s "${WORK}/patch.jobs" ] && ! apply_patches "${WORK}/patch.jobs"; then
+  # files which differ from the ones the pull request changes are compared
+  # with those, to change the same place
+  if [ -s "${WORK}/patch.jobs" ]; then
+    apply_patches "${WORK}/patch.jobs" check >"${WORK}/patch.need" ||
+      die "cannot read the changes of pull request #${want}"
+    [ -s "${WORK}/patch.need" ] && fetch_originals "${want}" "${WORK}/patch.need"
+  fi
+  if [ -s "${WORK}/patch.jobs" ] && ! apply_patches "${WORK}/patch.jobs" apply; then
     die "pull request #${want} does not apply to the sources of this system
        (the pull request needs a rebase or this system is too old for it)"
   fi

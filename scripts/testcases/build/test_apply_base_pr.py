@@ -171,21 +171,26 @@ class ApplyBasePrTest(unittest.TestCase):
         self.base = git(repo, "rev-parse", "HEAD")
         self.pulls = {}
 
-    def pull_request(self, number, changes, base=None):
+    def pull_request(self, number, changes, base=None, compare=True):
         """Create a branch with the changes and publish it as pull request."""
         repo = self.repo
-        git(repo, "checkout", "-q", "-b", f"pr{number}", base or self.base)
+        base = base or self.base
+        git(repo, "checkout", "-q", "-b", f"pr{number}", base)
         changes(repo)
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", f"pull request {number}")
         head = git(repo, "rev-parse", "HEAD")
-        diff = git(repo, "diff", "-M", f"{base or self.base}...{head}",
-                   binary=True)
+        diff = git(repo, "diff", "-M", f"{base}...{head}", binary=True)
         write(self.web / REPO / f"pull/{number}.diff", diff)
         write(self.web / "repos" / REPO / f"pulls/{number}",
               json.dumps({"title": f"change {number}\t\u001b[31m",
                           "user": {"login": "tester"}, "state": "open",
-                          "merged": False, "head": {"sha": head}}))
+                          "merged": False, "head": {"sha": head},
+                          "base": {"sha": base}}))
+        if compare:
+            write(self.web / "repos" / REPO / f"compare/{base}...{head}",
+                  json.dumps({"merge_base_commit": {"sha": base}}))
+            self.export(base, self.web / REPO / base)
         self.export(head, self.web / REPO / head)
         git(repo, "checkout", "-q", "main")
         self.pulls[number] = head
@@ -447,6 +452,78 @@ class ApplyBasePrTest(unittest.TestCase):
                       result.stderr)
         self.assertIn("needs a rebase", result.stderr)
         self.assertEqual(snapshot(self.root), original)
+
+    BLOCK = ("// block\nif (enabled) {\n  var x = 1;\n  var y = 2;\n"
+             "  return x + y;\n}\n// end\n")
+
+    def repeated_blocks(self):
+        """Commit a file with two equal blocks, return the commit."""
+        path = self.repo / "src/webui/www/config/blocks.js"
+        write(path, self.BLOCK
+              + "".join(f"// between {n}\n" for n in range(1, 21))
+              + self.BLOCK)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "blocks")
+        return path, git(self.repo, "rev-parse", "HEAD")
+
+    @staticmethod
+    def first_block_changes(repo):
+        path = repo / "src/webui/www/config/blocks.js"
+        path.write_text(path.read_text().replace("var y = 2;", "var y = 3;", 1))
+
+    def test_change_is_not_moved_to_equal_lines(self):
+        path, base = self.repeated_blocks()
+        self.pull_request(1, self.first_block_changes, base)
+        # the system changed the first block, the second one still has the
+        # lines the pull request expects
+        path.write_text(path.read_text().replace("var x = 1;", "var x = 10;", 1))
+        git(self.repo, "commit", "-q", "-a", "-m", "changed first block")
+        original = self.system(git(self.repo, "rev-parse", "HEAD"))
+
+        result = self.run_script("-y", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("src/webui/www/config/blocks.js: hunk 1 of 1",
+                      result.stderr)
+        self.assertIn("needs a rebase", result.stderr)
+        self.assertNotIn("could not compare", result.stderr)
+        self.assertEqual(snapshot(self.root), original)
+
+    def test_change_follows_its_lines(self):
+        path, base = self.repeated_blocks()
+        self.pull_request(1, self.first_block_changes, base)
+        # the system has a new first block with the same lines, the block
+        # the pull request changes moved down
+        path.write_text("// new\n" + self.BLOCK + "// old\n" + path.read_text())
+        git(self.repo, "commit", "-q", "-a", "-m", "new first block")
+        self.system(git(self.repo, "rev-parse", "HEAD"))
+
+        result = self.run_script("-y", "1", check=True)
+        self.assertNotIn("could not compare", result.stderr)
+        self.assertEqual(
+            (self.root / "www/config/blocks.js").read_text(),
+            "// new\n" + self.BLOCK + "// old\n"
+            + self.BLOCK.replace("var y = 2;", "var y = 3;")
+            + "".join(f"// between {n}\n" for n in range(1, 21))
+            + self.BLOCK)
+
+    def test_original_file_is_not_available(self):
+        head = self.pull_request(1, self.webui_changes, compare=False)
+        source = self.repo / "src/webui/www_source"
+        (source / "two.js").write_text(
+            "// new first line\n" + (source / "two.js").read_text())
+        git(self.repo, "commit", "-q", "-a", "-m", "newer base")
+        newer = git(self.repo, "rev-parse", "HEAD")
+        self.system(newer)
+
+        result = self.run_script("-y", "1", check=True)
+        self.assertIn("could not compare", result.stderr)
+        self.assertIn("    src/webui/www_source/two.js\n", result.stderr)
+        self.assertNotIn("a.css", result.stderr)
+        git(self.repo, "checkout", "-q", "-b", "merged", newer)
+        git(self.repo, "merge", "-q", "-m", "merged", head)
+        merged = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "checkout", "-q", "main")
+        self.assertEqual(snapshot(self.root), self.expected(merged))
 
     def test_changes_which_cannot_be_applied(self):
         def changes(repo):
