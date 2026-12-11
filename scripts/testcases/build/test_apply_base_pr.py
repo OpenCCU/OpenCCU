@@ -14,6 +14,7 @@ the files stage_assets.sh generated from the same OpenCCU-Base sources.
 """
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -1044,13 +1045,23 @@ class ApplyBasePrTest(unittest.TestCase):
             env=self.keeping_environment(), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True)
+        writer = None
         try:
+            # The download waits until the archive is opened for writing,
+            # which is possible as soon as the download reads it. Not
+            # earlier: the script ignores signals while it creates the file.
             deadline = time.monotonic() + 60
-            while not (cache.is_dir() and list(cache.iterdir())):
+            while writer is None:
                 self.assertIsNone(process.poll(), "the script ended")
                 self.assertLess(time.monotonic(), deadline,
                                 "the download did not start")
-                time.sleep(0.05)
+                try:
+                    writer = os.open(archive, os.O_WRONLY | os.O_NONBLOCK)
+                except OSError as error:
+                    if error.errno != errno.ENXIO:
+                        raise
+                    time.sleep(0.05)
+            self.assertEqual(len(list(cache.iterdir())), 1)
             # like Ctrl-C: the script and the download it waits for
             os.killpg(process.pid, signal.SIGTERM)
             self.assertEqual(process.wait(timeout=60), 143)
@@ -1058,6 +1069,8 @@ class ApplyBasePrTest(unittest.TestCase):
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
+            if writer is not None:
+                os.close(writer)
         self.assertEqual(list(cache.iterdir()), [])
         shutil.rmtree(cache)
         self.assertEqual(list(self.work.iterdir()), [],
