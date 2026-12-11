@@ -50,6 +50,7 @@ home-assistant-addon-dev/  # Development/pre-release variant of the Home Assista
 home-assistant-addon-proxy/, home-assistant-addon-hapdrap/  # Additional Home Assistant apps
 helm/openccu/              # Kubernetes Helm chart
 scripts/update-*.sh        # Component bump scripts
+scripts/apply-base-pr.sh   # Applies OpenCCU-Base pull requests to a running test system
 scripts/testcases/         # Python/Tcl/shell tests (build, migration, security, API)
 docs/                      # Maintainer documentation (LTS playbook, Base migration, …)
 .github/workflows/         # CI/CD: ci.yml, snapshot.yml, release.yml, release-lts.yml, …
@@ -135,6 +136,11 @@ which checks you ran and which you could not run.
   [OpenCCU/OpenCCU-Base](https://github.com/OpenCCU/OpenCCU-Base). This
   repository then picks them up by bumping `openccu-base`
   (`scripts/update-openccu-base.sh`).
+  An open OpenCCU-Base pull request can be tried on a running test system
+  with `scripts/apply-base-pr.sh` (see `DEVELOPMENT.md`). The script mirrors
+  the path mapping and the asset generation of the `openccu-base` package, so
+  change both together; `scripts/testcases/build/test_apply_base_pr.py`
+  covers it.
 - **WebUI changes** are made in OpenCCU-Base as well. OpenCCU applies no
   patches to the OpenCCU-Base rootfs any more: the former rootfs patch series
   was migrated into OpenCCU-Base (tracked in

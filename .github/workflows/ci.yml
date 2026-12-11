@@ -121,6 +121,7 @@ jobs:
           python3 scripts/testcases/build/test_openccu_base_changes.py -v
           python3 scripts/testcases/build/test_recovery_https.py -v
           python3 scripts/testcases/build/test_dwc_otg_bounce.py -v
+          python3 scripts/testcases/build/test_apply_base_pr.py -v
 
       - name: Check Package consistency
         run: |

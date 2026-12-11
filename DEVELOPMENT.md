@@ -22,6 +22,34 @@ The fastest and recommended way to develop is using a local [Visual Studio Code]
 5. Once installed, you need to start the add-on.
 6. It is useful to enable “Show in sidebar” so you can open the OpenCCU WebUI (Note: you might need to wait a few seconds until it is available).
 
+## Testing OpenCCU-Base pull requests on a running system
+
+Most of the WebUI, the ReGa web scripts and the Tcl libraries of an OpenCCU system come from [OpenCCU-Base](https://github.com/OpenCCU/OpenCCU-Base). `scripts/apply-base-pr.sh` applies open pull requests of that repository to a running test system, so a change can be tried out without building an image. It needs a system built from a recent nightly snapshot and internet access, and is run as root on the system itself:
+
+```sh
+wget -qO /tmp/apply-base-pr.sh https://raw.githubusercontent.com/OpenCCU/OpenCCU/master/scripts/apply-base-pr.sh
+sh /tmp/apply-base-pr.sh 479
+```
+
+The script downloads the OpenCCU-Base sources the system was built from (about 100 MB, stored in `/usr/local/tmp` while it runs), applies the changes of the pull requests to them, generates the affected files (`webui.js`, `style.css`, `DEVDB.tcl`, `homematic.tcl`) the way the `openccu-base` package does and installs the files which differ. It lists these files and asks for confirmation before it changes anything.
+
+- `sh /tmp/apply-base-pr.sh -n 479` only shows what would be changed, `-d` adds the changes as a diff.
+- `sh /tmp/apply-base-pr.sh 479 487` applies several pull requests together. Each run replaces the pull requests of the run before, so the system always holds exactly the pull requests of the last run.
+- `sh /tmp/apply-base-pr.sh --status` shows the applied pull requests and the changed files.
+- `sh /tmp/apply-base-pr.sh --revert` restores the original files. A firmware update does the same, because the saved files and the list of changes are kept in the root filesystem (`/usr/share/apply-base-pr`).
+- `sh /tmp/apply-base-pr.sh --help` lists the remaining options.
+
+Limits:
+
+- Use it on test systems only. The code of a pull request is not reviewed and runs with root permissions. None of it runs for `-n` or before the confirmation. Some files of the system (`webui.js`, `style.css`, `DEVDB.tcl`, the Homematic Tcl package) are created by scripts of OpenCCU-Base, which also load the device descriptions of the WebUI as code. If a pull request changes one of these, the script names the code and creates and compares the files it concerns only after the confirmation (right away with `-y`); a dry run lists them as not compared.
+- Changes to compiled programs and to the device descriptions (`src/devicetypes/rftypes`, `src/devicetypes/hs485types`) cannot be applied. The script names them and stops; `--partial` applies the rest of such a pull request.
+- A pull request which no longer applies to the sources of the system (for example because it conflicts with a change merged since) is rejected. It has to be rebased first, or the system needs a newer snapshot. Where the sources of the system differ from the ones the pull request was made for, the script compares both files and changes the lines the pull request changes, not other lines which look the same. It asks the GitHub API for the files to compare with (set `GITHUB_TOKEN` if the limit for anonymous requests is reached). Without them it applies a change where its lines are found and names the files with a warning.
+- Reload the WebUI without the browser cache after a change (Ctrl+F5).
+
+The image records the OpenCCU-Base revision it was built from in `/etc/openccu-base-version`. On a system without that file the script looks the revision up in this repository using `/VERSION`; `--base <commit>` sets it by hand.
+
+The path mapping and the generators of the script have to stay in line with `buildroot-external/package/openccu-base/`. `scripts/testcases/build/test_apply_base_pr.py` tests the script against a directory tree, and `make PRODUCT=<product> check` also compares the files it generates with the ones of the regular build.
+
 ## Continuous Integration
 
 OpenCCU uses GitHub Workflows for Continuous Integration. The actions tab shows available workflows.
