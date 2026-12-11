@@ -66,6 +66,8 @@ DEFERRED=""
 WORK=""
 ARCHIVE=""
 ARCHIVE_PREFIX=""
+# the download of the sources which is not complete yet, see fetch_base
+PART=""
 REMOUNTED=0
 LOCK=""
 GUARD=""
@@ -106,6 +108,11 @@ cleanup() {
   fi
   if [ -n "${WORK}" ] && [ -d "${WORK}" ]; then
     rm -rf "${WORK}"
+  fi
+  if [ -n "${PART}" ]; then
+    # with --keep it is not in the working directory
+    rm -f "${PART}"
+    PART=""
   fi
   if [ -n "${LOCK}" ]; then
     rm -f "${LOCK}/pid"
@@ -1225,7 +1232,7 @@ detect_base() {
 
 # fetch_base: downloads the source archive, sets ARCHIVE and ARCHIVE_PREFIX
 fetch_base() {
-  local cache="${WORK_PARENT}/apply-base-pr-cache" part
+  local cache="${WORK_PARENT}/apply-base-pr-cache"
 
   ARCHIVE="${WORK}/base.tar.gz"
   case "${BASE_REF}" in
@@ -1247,20 +1254,24 @@ fetch_base() {
     info "Using the downloaded OpenCCU-Base sources (${BASE_REF})"
   else
     info "Downloading the OpenCCU-Base sources (${BASE_REF})"
-    # a file of its own: another run may download the same archive
-    part=$(mktemp "${ARCHIVE}.XXXXXX") || die "cannot create a file next to ${ARCHIVE}"
-    if ! fetch "${CODELOAD_URL}/${BASE_REPO}/tar.gz/${BASE_REF}" "${part}"; then
-      rm -f "${part}"
+    # A file of its own: another run may download the same archive. A run
+    # which is stopped removes it (see cleanup). No signal may stop it
+    # between the two commands which create the file and note it.
+    trap '' INT TERM HUP
+    PART=$(mktemp "${ARCHIVE}.XXXXXX") || PART=""
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+    [ -n "${PART}" ] || die "cannot create a file next to ${ARCHIVE}"
+    if ! fetch "${CODELOAD_URL}/${BASE_REPO}/tar.gz/${BASE_REF}" "${PART}"; then
       die "cannot download the OpenCCU-Base sources ${BASE_REF}"
     fi
-    if ! tar -tzf "${part}" >/dev/null 2>&1; then
-      rm -f "${part}"
+    if ! tar -tzf "${PART}" >/dev/null 2>&1; then
       die "the downloaded OpenCCU-Base sources are damaged, please try again"
     fi
-    if ! mv -f "${part}" "${ARCHIVE}"; then
-      rm -f "${part}"
+    if ! mv -f "${PART}" "${ARCHIVE}"; then
       die "cannot store the OpenCCU-Base sources as ${ARCHIVE}"
     fi
+    PART=""
   fi
 
   if ! tar -tzf "${ARCHIVE}" >"${WORK}/archive.list" 2>/dev/null; then
@@ -1341,13 +1352,17 @@ if {[file exists resources.txt]} {
 EOF
   (cd "$1/src/webui/www_source" 2>/dev/null && "${TCLSH}" "${WORK}/lists.tcl" 2>/dev/null) |
     awk '
-    /^\.\.\// {
+    !/^\// {
+      # relative to www_source, as the generators open them
       n = split("src/webui/www_source/" $0, part, "/")
       depth = 0
+      outside = 0
       for (i = 1; i <= n; i++) {
         if (part[i] == "..") {
           if (depth > 0) {
             depth--
+          } else {
+            outside = 1
           }
         } else if (part[i] != "." && part[i] != "") {
           out[++depth] = part[i]
@@ -1357,7 +1372,10 @@ EOF
       for (i = 2; i <= depth; i++) {
         path = path "/" out[i]
       }
-      print path
+      # not the ones in www_source or outside of the sources
+      if (!outside && depth > 0 && index(path "/", "src/webui/www_source/") != 1) {
+        print path
+      }
     }' | sort -u
 }
 

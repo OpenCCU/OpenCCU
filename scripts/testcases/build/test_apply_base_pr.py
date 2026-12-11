@@ -20,8 +20,10 @@ import os
 from pathlib import Path
 import pty
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -693,6 +695,7 @@ class ApplyBasePrTest(unittest.TestCase):
     def test_name_with_a_space_in_a_list(self):
         write(self.repo / "src/webui/www/config/with space.js",
               "var space = 1;\n")
+        write(self.repo / "src/webui/www/config/other.js", "var other = 1;\n")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "name with a space")
         base = git(self.repo, "rev-parse", "HEAD")
@@ -701,12 +704,15 @@ class ApplyBasePrTest(unittest.TestCase):
         def changes(repo):
             with open(repo / "src/webui/www_source/jsfiles.txt", "a") as names:
                 names.write("{../www/config/with space.js}\n")
+                # another way to name a file next to the directory
+                names.write("./../www/config/other.js\n")
         head = self.pull_request(1, changes, base)
 
         self.run_script("-y", "1", check=True)
         self.assertEqual(snapshot(self.root), self.expected(head))
-        self.assertIn("var space = 1;",
-                      (self.root / "www/webui/webui.js").read_text())
+        webui = (self.root / "www/webui/webui.js").read_text()
+        self.assertIn("var space = 1;", webui)
+        self.assertIn("var other = 1;", webui)
 
     def test_special_file_is_not_replaced(self):
         self.system()
@@ -1009,14 +1015,9 @@ class ApplyBasePrTest(unittest.TestCase):
         cache = self.work / "apply-base-pr-cache"
 
         def run(*args):
-            env = dict(os.environ, PATH=self.path,
-                       APPLY_BASE_PR_ROOT=str(self.root),
-                       **{f"APPLY_BASE_PR_{name}_URL": f"file://{self.web}"
-                          for name in ("GITHUB", "RAW", "API", "CODELOAD")})
             return subprocess.run(
-                [*self.shell, str(SCRIPT), "--workdir", str(self.work), *args],
-                env=env, capture_output=True, text=True,
-                stdin=subprocess.DEVNULL)
+                self.keeping_command(*args), env=self.keeping_environment(),
+                capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
         result = run("-n", "-k", "1")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1028,6 +1029,50 @@ class ApplyBasePrTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Using the downloaded", result.stdout)
         shutil.rmtree(cache)
+
+    def test_stopped_download_is_not_left_with_the_kept_sources(self):
+        self.system()
+        self.pull_request(1, self.other_changes)
+        cache = self.work / "apply-base-pr-cache"
+        # a download which does not come to an end
+        archive = self.web / REPO / "tar.gz" / self.base
+        archive.unlink()
+        os.mkfifo(archive)
+
+        process = subprocess.Popen(
+            self.keeping_command("-n", "-k", "1"),
+            env=self.keeping_environment(), stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        try:
+            deadline = time.monotonic() + 60
+            while not (cache.is_dir() and list(cache.iterdir())):
+                self.assertIsNone(process.poll(), "the script ended")
+                self.assertLess(time.monotonic(), deadline,
+                                "the download did not start")
+                time.sleep(0.05)
+            # like Ctrl-C: the script and the download it waits for
+            os.killpg(process.pid, signal.SIGTERM)
+            self.assertEqual(process.wait(timeout=60), 143)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        self.assertEqual(list(cache.iterdir()), [])
+        shutil.rmtree(cache)
+        self.assertEqual(list(self.work.iterdir()), [],
+                         "temporary files were left behind")
+
+    def keeping_command(self, *args):
+        # not run_script: the kept sources stay in the working directory
+        return [*self.shell, str(SCRIPT), "--workdir", str(self.work), *args]
+
+    def keeping_environment(self):
+        env = script_environment(self.tmp)
+        env.update({"PATH": self.path, "APPLY_BASE_PR_ROOT": str(self.root)})
+        env.update({f"APPLY_BASE_PR_{name}_URL": f"file://{self.web}"
+                    for name in ("GITHUB", "RAW", "API", "CODELOAD")})
+        return env
 
 
 @unittest.skipUnless(shutil.which("tclsh") and shutil.which("node"),
