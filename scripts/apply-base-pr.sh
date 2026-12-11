@@ -514,7 +514,7 @@ parse_diff() {
       }
       printf "%04d\t%s\t%d\t%s\t%s\t%s\n", n, status, bin, (mode == "" ? "-" : mode), old, new >> (out "/index")
       if (blob != "") {
-        printf "%04d\t%s\n", n, blob >> (out "/blobs")
+        printf "%04d\t%s\t%s\n", n, blob, newblob >> (out "/blobs")
       }
       if (pf != "") {
         close(pf)
@@ -523,7 +523,7 @@ parse_diff() {
     /^diff --git / {
       flush()
       insec = 1; inhunk = 0; n++
-      status = "M"; bin = 0; mode = ""; old = ""; new = ""; quoted = 0; pf = ""; blob = ""
+      status = "M"; bin = 0; mode = ""; old = ""; new = ""; quoted = 0; pf = ""; blob = ""; newblob = ""
       rest = substr($0, 12)
       if (index(rest, "\"")) {
         quoted = 1
@@ -547,7 +547,11 @@ parse_diff() {
     /^rename to /         { new = substr($0, 11); next }
     /^copy from /         { status = "C"; old = substr($0, 11); next }
     /^copy to /           { new = substr($0, 9); next }
-    /^index [0-9a-f]+\.\.[0-9a-f]+/ { blob = $2; sub(/\.\..*$/, "", blob); next }
+    /^index [0-9a-f]+\.\.[0-9a-f]+/ {
+      blob = $2; sub(/\.\..*$/, "", blob)
+      newblob = $2; sub(/^.*\.\./, "", newblob)
+      next
+    }
     /^Binary files /      { bin = 1; next }
     /^GIT binary patch/   { bin = 1; next }
     /^\+\+\+ / {
@@ -1036,6 +1040,25 @@ apply_patches() {
   ' "$1" "$2"
 }
 
+# check_download <pr> <number of the file> <file> <name>: the downloaded file
+# of a pull request has to be the one its diff names. It is another one if the
+# pull request was changed between the two downloads.
+check_download() {
+  local want have
+
+  [ -f "${WORK}/pr-$1/blobs" ] || return 0
+  want=$(awk -F '\t' -v seq="$2" '$1 == seq { print $3 }' "${WORK}/pr-$1/blobs")
+  case "${want}" in
+    '' | *[!0-9a-f]*) return 0 ;;
+  esac
+  have=$(blob_id "$3") || die "cannot read $4"
+  case "${have}" in
+    "${want}"*) return 0 ;;
+  esac
+  die "the download of $4 is not the file of pull request #$1
+       (incomplete, or the pull request was changed meanwhile: please try again)"
+}
+
 # merge_base <number>: prints the commit the changes of the pull request
 # refer to, which is the last one it has in common with its target branch
 merge_base() {
@@ -1108,13 +1131,15 @@ apply_pr_to_tree() {
         ;;
     esac
     case "${status}" in
-      R)
+      R | C)
+        [ ! -e "${WORK}/pr/${new}" ] ||
+          die "pull request #${pr} moves or copies a file to a name which is taken: ${new}"
         mkdir -p "$(dirname "${WORK}/pr/${new}")"
-        mv "${WORK}/pr/${old}" "${WORK}/pr/${new}"
-        ;;
-      C)
-        mkdir -p "$(dirname "${WORK}/pr/${new}")"
-        cp -p "${WORK}/pr/${old}" "${WORK}/pr/${new}"
+        if [ "${status}" = "R" ]; then
+          mv "${WORK}/pr/${old}" "${WORK}/pr/${new}"
+        else
+          cp -p "${WORK}/pr/${old}" "${WORK}/pr/${new}"
+        fi || die "cannot create ${new} of pull request #${pr}"
         ;;
     esac
     if [ "${bin}" -eq 0 ] && [ -f "${patchfile}" ]; then
@@ -1151,8 +1176,10 @@ apply_pr_to_tree() {
       [ "${status}" != "A" ] && check_binary "${pr}" "${seq}" "${WORK}/pr/${new}" "${new}"
       fetch "${RAW_URL}/${BASE_REPO}/${head}/$(urlencode_path "${new}")" "${WORK}/binary" ||
         die "cannot download ${new} of pull request #${pr}"
-      cat "${WORK}/binary" >"${WORK}/pr/${new}"
+      cat "${WORK}/binary" >"${WORK}/pr/${new}" ||
+        die "cannot copy ${new} of pull request #${pr}"
       rm -f "${WORK}/binary"
+      check_download "${pr}" "${seq}" "${WORK}/pr/${new}" "${new}"
     fi
     case "${mode}" in
       100755) chmod 755 "${WORK}/pr/${new}" ;;
@@ -1198,7 +1225,7 @@ detect_base() {
 
 # fetch_base: downloads the source archive, sets ARCHIVE and ARCHIVE_PREFIX
 fetch_base() {
-  local cache="${WORK_PARENT}/apply-base-pr-cache"
+  local cache="${WORK_PARENT}/apply-base-pr-cache" part
 
   ARCHIVE="${WORK}/base.tar.gz"
   case "${BASE_REF}" in
@@ -1220,11 +1247,20 @@ fetch_base() {
     info "Using the downloaded OpenCCU-Base sources (${BASE_REF})"
   else
     info "Downloading the OpenCCU-Base sources (${BASE_REF})"
-    if ! fetch "${CODELOAD_URL}/${BASE_REPO}/tar.gz/${BASE_REF}" "${ARCHIVE}.part"; then
-      rm -f "${ARCHIVE}.part"
+    # a file of its own: another run may download the same archive
+    part=$(mktemp "${ARCHIVE}.XXXXXX") || die "cannot create a file next to ${ARCHIVE}"
+    if ! fetch "${CODELOAD_URL}/${BASE_REPO}/tar.gz/${BASE_REF}" "${part}"; then
+      rm -f "${part}"
       die "cannot download the OpenCCU-Base sources ${BASE_REF}"
     fi
-    mv "${ARCHIVE}.part" "${ARCHIVE}"
+    if ! tar -tzf "${part}" >/dev/null 2>&1; then
+      rm -f "${part}"
+      die "the downloaded OpenCCU-Base sources are damaged, please try again"
+    fi
+    if ! mv -f "${part}" "${ARCHIVE}"; then
+      rm -f "${part}"
+      die "cannot store the OpenCCU-Base sources as ${ARCHIVE}"
+    fi
   fi
 
   if ! tar -tzf "${ARCHIVE}" >"${WORK}/archive.list" 2>/dev/null; then
@@ -1275,34 +1311,53 @@ extract_base() {
 # webui_list_inputs <source tree>: the files outside of www_source which
 # its lists of JavaScript, CSS and resource files name (../www/...)
 webui_list_inputs() {
-  local list
-
-  for list in jsfiles.txt cssfiles.txt resources.txt; do
-    [ -f "$1/src/webui/www_source/${list}" ] || continue
-    sed 's/[ '"${TAB}"']*#.*//' "$1/src/webui/www_source/${list}"
-  done | awk -F '[ \t\r=:]+' '
-    {
-      for (f = 1; f <= NF; f++) {
-        if ($f !~ /^\.\.\//) {
-          continue
-        }
-        n = split("src/webui/www_source/" $f, part, "/")
-        depth = 0
-        for (i = 1; i <= n; i++) {
-          if (part[i] == "..") {
-            if (depth > 0) {
-              depth--
-            }
-          } else if (part[i] != "." && part[i] != "") {
-            out[++depth] = part[i]
+  # the names as the generators read them: the entries of a Tcl list in
+  # jsfiles.txt and cssfiles.txt, the last word of a line in resources.txt
+  cat >"${WORK}/lists.tcl" <<'EOF'
+fconfigure stdout -translation lf -encoding iso8859-1
+proc content {name} {
+  set fd [open $name r]
+  fconfigure $fd -encoding iso8859-1
+  set text [read $fd]
+  close $fd
+  regsub -all -line -- {\s*#.*} $text {} text
+  return $text
+}
+foreach name {jsfiles.txt cssfiles.txt} {
+  if {![file exists $name]} {
+    continue
+  }
+  foreach entry [content $name] {
+    puts $entry
+  }
+}
+if {[file exists resources.txt]} {
+  foreach line [split [content resources.txt] "\r\n"] {
+    if {[regexp {\s*(\S+)\s*:\s*(\S+)\s*=\s*(\S+)} $line dummy varname type entry]} {
+      puts $entry
+    }
+  }
+}
+EOF
+  (cd "$1/src/webui/www_source" 2>/dev/null && "${TCLSH}" "${WORK}/lists.tcl" 2>/dev/null) |
+    awk '
+    /^\.\.\// {
+      n = split("src/webui/www_source/" $0, part, "/")
+      depth = 0
+      for (i = 1; i <= n; i++) {
+        if (part[i] == "..") {
+          if (depth > 0) {
+            depth--
           }
+        } else if (part[i] != "." && part[i] != "") {
+          out[++depth] = part[i]
         }
-        path = out[1]
-        for (i = 2; i <= depth; i++) {
-          path = path "/" out[i]
-        }
-        print path
       }
+      path = out[1]
+      for (i = 2; i <= depth; i++) {
+        path = path "/" out[i]
+      }
+      print path
     }' | sort -u
 }
 
@@ -1390,12 +1445,20 @@ stage_tree() {
       if [ -f "$1/${src}" ]; then
         mkdir -p "$(dirname "$2/${target}")"
         cp "$1/${src}" "$2/${target}" || die "cannot copy ${src}"
-        # the modes of a git checkout, whatever the source archive holds
-        if [ -x "$1/${src}" ]; then
-          chmod 755 "$2/${target}"
-        else
-          chmod 644 "$2/${target}"
-        fi
+        # the modes of a git checkout, whatever the source archive holds;
+        # the build installs these programs as executable in any case
+        case "${target}" in
+          bin/hm_autoconf | bin/hm_deldev | bin/hm_startup | bin/ReGaHss)
+            chmod 755 "$2/${target}"
+            ;;
+          *)
+            if [ -x "$1/${src}" ]; then
+              chmod 755 "$2/${target}"
+            else
+              chmod 644 "$2/${target}"
+            fi
+            ;;
+        esac
       fi
     done <"${WORK}/static.sorted"
   fi
@@ -1475,11 +1538,17 @@ original_of() {
 # originals, drops changes the system already contains and returns 1 on a
 # mismatch
 check_system() {
-  local action path result=0
+  local action path result=0 special=0
 
   : >"${WORK}/delta.checked"
   while IFS="${TAB}" read -r action path; do
     original_of "${path}"
+    # only files and links can be saved and restored
+    if [ -n "${ORIG}" ] && [ ! -L "${ORIG}" ] && [ ! -f "${ORIG}" ]; then
+      warn "neither a file nor a link on this system: /${path}"
+      special=1
+      continue
+    fi
     case "${action}" in
       A)
         if [ -n "${ORIG}" ]; then
@@ -1510,6 +1579,7 @@ check_system() {
     printf '%s\t%s\n' "${action}" "${path}" >>"${WORK}/delta.checked"
   done <"${WORK}/delta"
   mv "${WORK}/delta.checked" "${WORK}/delta"
+  [ "${special}" -eq 0 ] || return 2
   return "${result}"
 }
 
@@ -1756,7 +1826,11 @@ revert_applied() {
   info "$1"
   make_writable
   grep -v "^X${TAB}" "${STATE_DIR}/manifest" >"${WORK}/reverted"
-  restore_system || die "not all files could be restored, see ${STATE_DIR}"
+  if ! restore_system; then
+    # the files which were restored need their services as well
+    restart_services "${WORK}/reverted"
+    die "not all files could be restored, see ${STATE_DIR}"
+  fi
   sync
   logger -t apply-base-pr "reverted the applied pull requests" 2>/dev/null
   return 0
@@ -1777,8 +1851,15 @@ cmd_revert() {
 # verify_system: stops if the system does not hold the files which are to be
 # replaced, unless --force was given
 verify_system() {
-  check_system && return 0
-  if [ "${FORCE}" -eq 1 ]; then
+  local result=0
+
+  check_system || result=$?
+  [ "${result}" -ne 0 ] || return 0
+  if [ "${result}" -eq 2 ]; then
+    [ "${DRY_RUN}" -eq 1 ] ||
+      die "the pull requests replace something which is neither a file nor a link
+       (see above), nothing was changed. This cannot be forced."
+  elif [ "${FORCE}" -eq 1 ]; then
     warn "replacing these files as requested (--force)"
   elif [ "${DRY_RUN}" -eq 0 ]; then
     die "the system does not hold the expected files (changed by an addon or by hand?),
@@ -1959,6 +2040,10 @@ cmd_apply() {
     esac
   fi
 
+  if [ "${ASSUME_YES}" -eq 0 ] && [ -z "${DEFERRED}" ] && [ "${count}" -gt 0 ]; then
+    # the system may have changed while the script waited for the answer
+    verify_system
+  fi
   if [ -n "${DEFERRED}" ]; then
     info "Generating the files which need the code of the pull requests"
     stage_deferred

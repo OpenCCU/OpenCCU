@@ -54,6 +54,18 @@ close $out
 """
 
 
+def script_environment(directory):
+    """The environment for the script, without the settings of the user."""
+    # curl reads the first .curlrc it finds; the one of the user may forbid
+    # the file:// URLs of the tests
+    home = Path(directory) / "curl-home"
+    home.mkdir(exist_ok=True)
+    (home / ".curlrc").touch()
+    env = dict(os.environ)
+    env["CURL_HOME"] = str(home)
+    return env
+
+
 def git(repo, *args, binary=False):
     # a caller like a git hook names its own repository in the environment
     env = {name: value for name, value in os.environ.items()
@@ -241,6 +253,9 @@ class ApplyBasePrTest(unittest.TestCase):
             if (tree / source).is_file():
                 (root / target).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(tree / source, root / target)
+                if target == "bin/hm_startup":
+                    # the build installs it as executable in any case
+                    (root / target).chmod(0o755)
         self.run_script("--generate", str(tree), str(root), check=True)
         for path in (root / "www").rglob("*"):
             if path.is_file():
@@ -275,7 +290,7 @@ class ApplyBasePrTest(unittest.TestCase):
 
     def run_script(self, *args, check=False, answer=None):
         """Run the script, with answer as the reply typed at a terminal."""
-        env = dict(os.environ)
+        env = script_environment(self.tmp)
         env.update({
             "PATH": self.path,
             "APPLY_BASE_PR_ROOT": str(self.root),
@@ -630,6 +645,131 @@ class ApplyBasePrTest(unittest.TestCase):
                       result.stdout)
         self.assertEqual(snapshot(self.root), self.expected(head))
 
+    def test_download_which_is_not_the_file_of_the_pull_request(self):
+        original = self.system()
+        head = self.pull_request(1, self.other_changes)
+        # as if the pull request was changed after its diff was read
+        write(self.web / REPO / head / "opt/HMServer/HMServer.jar",
+              b"PK\x00\x03newer\xfd")
+
+        result = self.run_script("-y", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("opt/HMServer/HMServer.jar is not the file of pull "
+                      "request #1", result.stderr)
+        self.assertEqual(snapshot(self.root), original)
+
+    def test_rename_to_a_name_which_is_taken(self):
+        original = self.system()
+
+        def add(repo):
+            write(repo / "src/webui/www/config/taken.js", "var taken = 1;\n")
+
+        def rename(repo):
+            www = repo / "src/webui/www/config"
+            (www / "moved.js").rename(www / "taken.js")
+        self.pull_request(1, add)
+        self.pull_request(2, rename)
+
+        result = self.run_script("-y", "1", "2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pull request #2 moves or copies a file to a name which "
+                      "is taken: src/webui/www/config/taken.js", result.stderr)
+        self.assertEqual(snapshot(self.root), original)
+        self.run_script("-y", "2", check=True)
+        self.assertEqual((self.root / "www/config/taken.js").read_text(),
+                         "var moved = 1;\n")
+
+    def test_programs_keep_the_mode_of_the_build(self):
+        original = self.system()
+
+        def changes(repo):
+            (repo / "bin/hm_startup").chmod(0o644)
+        self.pull_request(1, changes)
+
+        result = self.run_script("-y", "1", check=True)
+        self.assertIn("change no files", result.stdout)
+        self.assertEqual(snapshot(self.root), original)
+
+    def test_name_with_a_space_in_a_list(self):
+        write(self.repo / "src/webui/www/config/with space.js",
+              "var space = 1;\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "name with a space")
+        base = git(self.repo, "rev-parse", "HEAD")
+        self.system(base)
+
+        def changes(repo):
+            with open(repo / "src/webui/www_source/jsfiles.txt", "a") as names:
+                names.write("{../www/config/with space.js}\n")
+        head = self.pull_request(1, changes, base)
+
+        self.run_script("-y", "1", check=True)
+        self.assertEqual(snapshot(self.root), self.expected(head))
+        self.assertIn("var space = 1;",
+                      (self.root / "www/webui/webui.js").read_text())
+
+    def test_special_file_is_not_replaced(self):
+        self.system()
+        self.pull_request(1, self.webui_changes)
+        special = self.root / "www/config/old.cgi"
+        special.unlink()
+        os.mkfifo(special)
+        page = (self.root / "www/config/page.cgi").read_bytes()
+
+        result = self.run_script("--force", "-y", "1")
+        special_is_there = special.is_fifo()
+        special.unlink()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("neither a file nor a link on this system: "
+                      "/www/config/old.cgi", result.stderr)
+        self.assertIn("cannot be forced", result.stderr)
+        self.assertTrue(special_is_there)
+        self.assertEqual((self.root / "www/config/page.cgi").read_bytes(),
+                         page)
+        self.assertFalse((self.root / "usr/share/apply-base-pr").exists())
+
+    def test_system_changed_during_the_confirmation(self):
+        changed = self.system()
+        self.pull_request(1, self.webui_changes)
+        page = self.root / "www/config/page.cgi"
+        terminal, stdin = pty.openpty()
+        env = script_environment(self.tmp)
+        env.update({
+            "PATH": self.path,
+            "APPLY_BASE_PR_ROOT": str(self.root),
+            "APPLY_BASE_PR_GITHUB_URL": f"file://{self.web}",
+            "APPLY_BASE_PR_RAW_URL": f"file://{self.web}",
+            "APPLY_BASE_PR_API_URL": f"file://{self.web}",
+            "APPLY_BASE_PR_CODELOAD_URL": f"file://{self.web}",
+            "APPLY_BASE_PR_PLATFORM": "x86_64-linux-gnu",
+        })
+        process = subprocess.Popen(
+            [*self.shell, str(SCRIPT), "--workdir", str(self.work), "1"],
+            env=env, stdin=stdin, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE)
+        try:
+            shown = b""
+            while b"Apply the changes" not in shown:
+                data = os.read(process.stdout.fileno(), 4096)
+                self.assertTrue(data, "the script ended without a question")
+                shown += data
+            # an addon changes a file while the script waits
+            page.write_bytes(page.read_bytes() + b"puts addon\r\n")
+            changed["www/config/page.cgi"] = (
+                hashlib.sha256(page.read_bytes()).hexdigest(), 0o755)
+            os.write(terminal, b"y\n")
+            _, errors = process.communicate(timeout=120)
+        finally:
+            process.kill()
+            process.wait()
+            os.close(terminal)
+            os.close(stdin)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn("differs from the original of the OpenCCU-Base "
+                      "sources: /www/config/page.cgi", errors.decode())
+        self.assertEqual(snapshot(self.root), changed)
+        self.assertFalse((self.root / "usr/share/apply-base-pr").exists())
+
     def test_changes_which_cannot_be_applied(self):
         def changes(repo):
             self.other_changes(repo)
@@ -676,13 +816,12 @@ class ApplyBasePrTest(unittest.TestCase):
     def test_failed_installation_is_rolled_back(self):
         self.system()
         self.pull_request(1, self.webui_changes)
-        # a directory in place of the file to add makes the installation fail
-        # after the first files were replaced
-        (self.root / "www/img/new.png").mkdir(parents=True)
-        (self.root / "www/img/new.png/keep").write_text("x")
+        # a file in place of the directory of a file to add makes the
+        # installation fail after the first files were replaced
+        (self.root / "www/img").write_text("x")
         original = snapshot(self.root)
 
-        result = self.run_script("-y", "--force", "1")
+        result = self.run_script("-y", "1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("restoring the originals", result.stderr)
         self.assertEqual(snapshot(self.root), original)
@@ -798,12 +937,12 @@ class ApplyBasePrTest(unittest.TestCase):
         self.system()
         self.pull_request(1, self.webui_changes)
         self.pull_request(2, changes)
-        (self.root / "www/img/new.png").mkdir(parents=True)
+        (self.root / "www/img").write_text("x")
         original = snapshot(self.root)
         self.run_script("-y", "2", check=True)
 
         # the earlier run is reverted, its service has to follow
-        result = self.run_script("-y", "--force", "1")
+        result = self.run_script("-y", "1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("HMServer has to be restarted", result.stdout)
         self.assertIn("were not applied", result.stderr)
@@ -812,7 +951,8 @@ class ApplyBasePrTest(unittest.TestCase):
     def test_directory_in_place_of_a_file_to_restore(self):
         original = self.system()
         self.pull_request(1, self.webui_changes)
-        self.run_script("-y", "1", check=True)
+        self.pull_request(2, self.other_changes)
+        self.run_script("-y", "1", "2", check=True)
         (self.root / "www/config/old.cgi").mkdir()
         saved = self.root / "usr/share/apply-base-pr/backup/www/config/old.cgi"
 
@@ -820,6 +960,9 @@ class ApplyBasePrTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("a directory is in the place", result.stderr)
         self.assertTrue(saved.is_file())
+        # the other files are restored, their services have to use them
+        self.assertIn("ReGaHss has to be restarted", result.stdout)
+        self.assertIn("HMServer has to be restarted", result.stdout)
         self.assertEqual(list((self.root / "www/config/old.cgi").iterdir()),
                          [])
 
@@ -911,7 +1054,7 @@ class GeneratorTest(unittest.TestCase):
                      if shutil.which("busybox") else ["sh"])
             result = subprocess.run(
                 [*shell, str(SCRIPT), "--generate", str(source), str(out)],
-                capture_output=True, text=True)
+                capture_output=True, text=True, env=script_environment(tmp))
             self.assertEqual(result.returncode, 0,
                              result.stdout + result.stderr)
             self.assertEqual(snapshot(source), before,
@@ -956,6 +1099,11 @@ if __name__ == "__main__":
     if args.source and not args.rootfs:
         parser.error("the staged rootfs is missing")
     if args.source:
+        # the comparison must not be skipped without anyone noticing
+        missing = [tool for tool in ("tclsh", "node") if not shutil.which(tool)]
+        if missing:
+            parser.error("the comparison of the generated files needs "
+                         + " and ".join(missing))
         BASE_SOURCE = args.source.resolve()
         STAGED_ROOTFS = args.rootfs.resolve()
     unittest.main(argv=[__file__], verbosity=2)
