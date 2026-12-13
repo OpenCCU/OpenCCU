@@ -3,10 +3,10 @@
 ---
 name: Snapshot Build
 
-# The nightly snapshot is meant to be started by an external scheduler,
-# because GitHub delays scheduled runs by several hours. It calls the
-# workflow_dispatch API with only_if_changes=true, e.g. with a fine-grained
-# token limited to this repository and "Actions: write":
+# The nightly snapshot is started by an external scheduler (cronjob),
+# because GitHub delays scheduled runs by many hours and sometimes drops
+# them. It calls the workflow_dispatch API with only_if_changes=true, e.g.
+# with a fine-grained token limited to this repository and "Actions: write":
 #
 #   curl -fsS -X POST \
 #     -H "Accept: application/vnd.github+json" \
@@ -14,13 +14,11 @@ name: Snapshot Build
 #     https://api.github.com/repos/OpenCCU/OpenCCU/actions/workflows/snapshot.yml/dispatches \
 #     -d '{"ref":"master","inputs":{"only_if_changes":"true"}}'
 #
-# The schedule below stays as a fallback. Runs are serialized, and a run
-# finds no changes if the commit it was started for has already been built
-# as a snapshot, so the fallback does not build the same commit twice.
+# Runs are serialized, and a run finds no changes if the commit it was
+# started for has already been built as a snapshot, so the same commit is
+# not built twice.
 
 on:
-  schedule:
-    - cron: '17 0 * * *'  # run at 00:17 UTC (off the full hour to reduce schedule delays)
   workflow_dispatch:
     inputs:
       test_workflow:
@@ -34,7 +32,7 @@ on:
         default: 'all'
         type: string
       only_if_changes:
-        description: 'Only build if there are new commits since the last snapshot (like the scheduled run)?'
+        description: 'Only build if there are new commits since the last snapshot (like the nightly run)?'
         required: true
         type: 'boolean'
         default: 'false'
@@ -661,7 +659,7 @@ jobs:
         run: |
           BASE_TAG="ghcr.io/${GITHUB_REPOSITORY@L}"
           UNIQUE_TAG="${BASE_TAG}:${{ env.BUILD_VERSION }}-${{ env.GITHUB_SHA7 }}"
-          if [[ ${GITHUB_EVENT_NAME} == 'schedule' || ${GITHUB_EVENT_NAME} == 'workflow_dispatch' ]]; then
+          if [[ ${GITHUB_EVENT_NAME} == 'workflow_dispatch' ]]; then
             BRANCH="${GITHUB_REF##*/}"
             if [[ ${BRANCH} == 'master' ]]; then
               BRANCH_TAG="${BASE_TAG}:snapshot"
