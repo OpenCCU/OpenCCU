@@ -133,7 +133,9 @@ check-openccu-base: buildroot-$(BUILDROOT_VERSION) build-$(PRODUCT)/.config
 		python3 scripts/testcases/build/test_version_headers.py "$$openccu_base_dir"; \
 		$(OPENCCU_BASE_PKG_DIR)/stage_assets.sh \
 			"$$openccu_base_dir" "$$validation_dir/rootfs"; \
-		$(OPENCCU_BASE_PKG_DIR)/validate_rootfs.sh "$$validation_dir/rootfs"
+		$(OPENCCU_BASE_PKG_DIR)/validate_rootfs.sh "$$validation_dir/rootfs"; \
+		python3 scripts/testcases/build/test_apply_base_pr.py \
+			"$$openccu_base_dir" "$$validation_dir/rootfs"
 
 clean-all: $(addsuffix -clean, $(PRODUCTS))
 $(addsuffix -clean, $(PRODUCTS)): %:

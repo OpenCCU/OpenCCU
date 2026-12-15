@@ -90,6 +90,14 @@ define OPENCCU_BASE_INSTALL_TARGET_CMDS
 		--install "$(OPENCCU_BASE_BUILDDIR)" --prefix / --component runtime
 	$(OPENCCU_BASE_INSTALL_SELECTED_ASSETS)
 	$(OPENCCU_BASE_INSTALL_SELECTED_CONFIG)
+	$(if $(BR2_PACKAGE_OPENCCU_BASE_SYSTEM_INTEGRATION),$(OPENCCU_BASE_INSTALL_VERSION_FILE))
+endef
+
+# The OpenCCU-Base revision the image is built from. scripts/apply-base-pr.sh
+# reads it to apply pull requests of OpenCCU-Base to a running test system.
+define OPENCCU_BASE_INSTALL_VERSION_FILE
+	mkdir -p "$(TARGET_DIR)/etc"
+	printf '%s\n' "$(OPENCCU_BASE_VERSION)" >"$(TARGET_DIR)/etc/openccu-base-version"
 endef
 
 OPENCCU_BASE_ASSET_DIRS = \
