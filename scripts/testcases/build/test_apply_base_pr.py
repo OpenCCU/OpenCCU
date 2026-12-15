@@ -30,7 +30,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts/apply-base-pr.sh"
 REPO = "OpenCCU/OpenCCU-Base"
-SYSTEM_VERSION = "9.87.6.20260101-abc1234"
+SYSTEM_VERSION = "9.87.6.20260101"
 BUSYBOX_TOOLS = (
     "awk cat chmod cmp cp cut date df diff dirname find grep head id mkdir "
     "mktemp mv rm rmdir sed sort stat sync tail tr").split()
@@ -984,28 +984,67 @@ class ApplyBasePrTest(unittest.TestCase):
         del expected["etc/openccu-base-version"]
         (self.root / "etc/openccu-base-version").unlink()
         mk = "buildroot-external/package/openccu-base/openccu-base.mk"
-        content = ("OPENCCU_BASE_COMPAT_VERSION = 9.87.6\n"
-                   f"OPENCCU_BASE_VERSION = {self.base}\n")
+
+        def published(*snapshots):
+            """The commits of OpenCCU which published these snapshots."""
+            write(self.web / "repos/OpenCCU/OpenCCU/commits", json.dumps(
+                [{"sha": "0" * 40, "commit": {"message": message}}
+                 for message in (
+                     "snapshot bump [9.87.6.20260102-fffffff]",
+                     *(f"snapshot bump [{name}]\n\nmore text"
+                       for name in snapshots),
+                     "snapshot bump [9.87.6.202601010-eeeeeee]",
+                     "release bump [9.87.6.20251201]")]))
+
+        def sources(revision, commit):
+            write(self.web / "OpenCCU/OpenCCU" / revision / mk,
+                  "OPENCCU_BASE_COMPAT_VERSION = 9.87.6\n"
+                  f"OPENCCU_BASE_VERSION = {commit}\n")
 
         # without any information about the sources
         result = self.run_script("-y", "1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--base", result.stderr)
+        self.assertNotIn("curl", result.stderr)
+        published()
+        for revision in ("fffffff", "eeeeeee"):
+            sources(revision, "f" * 40)
+        result = self.run_script("-y", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("neither a release nor one of the last snapshots",
+                      result.stderr)
 
-        # a snapshot names the OpenCCU commit in its version
-        write(self.web / "OpenCCU/OpenCCU/abc1234" / mk, content)
+        # The version of a snapshot names the day of its build. The commit
+        # which publishes the snapshot names the commit it was built from.
+        published(f"{SYSTEM_VERSION}-abc1234")
+        sources("abc1234", self.base)
         self.run_script("-y", "1", check=True)
         self.assertEqual(snapshot(self.root), expected)
         self.run_script("--revert", check=True)
 
+        # two snapshots of a day
+        published(f"{SYSTEM_VERSION}-abc1234", f"{SYSTEM_VERSION}-def5678")
+        sources("def5678", self.base)
+        result = self.run_script("-n", "1", check=True)
+        self.assertIn("change  /www/rega/pages/index.htm", result.stdout)
+        sources("def5678", "d" * 40)
+        result = self.run_script("-n", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("built more than once", result.stderr)
+        self.assertIn(self.base, result.stderr)
+        self.assertIn("d" * 40, result.stderr)
+
         # a release is tagged with its version
-        version = self.root / "VERSION"
-        version.write_text(version.read_text().replace("-abc1234", ""))
-        write(self.web / "OpenCCU/OpenCCU/9.87.6.20260101" / mk, content)
+        published()
+        sources(SYSTEM_VERSION, self.base)
+        result = self.run_script("-n", "1", check=True)
+        self.assertIn("change  /www/rega/pages/index.htm", result.stdout)
+        (self.web / "repos/OpenCCU/OpenCCU/commits").unlink()
         result = self.run_script("-n", "1", check=True)
         self.assertIn("change  /www/rega/pages/index.htm", result.stdout)
 
         # named on the command line
+        version = self.root / "VERSION"
         version.write_text("VERSION=1.2.3\nPRODUCT=testproduct\n")
         result = self.run_script("-n", "--base", self.base, "1", check=True)
         self.assertIn("change  /www/rega/pages/index.htm", result.stdout)

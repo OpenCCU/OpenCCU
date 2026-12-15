@@ -42,6 +42,8 @@ PLATFORM=${APPLY_BASE_PR_PLATFORM:-}
 BASE_REPO="OpenCCU/OpenCCU-Base"
 OS_REPO="OpenCCU/OpenCCU"
 BASE_MK="buildroot-external/package/openccu-base/openccu-base.mk"
+# a file which every published snapshot changes
+SNAPSHOT_FILE="home-assistant-addon-dev/config.yaml"
 STATE_DIR="${ROOT}/usr/share/apply-base-pr"
 TCLSH=${TCLSH:-tclsh}
 NODE=${NODE:-node}
@@ -1198,30 +1200,67 @@ apply_pr_to_tree() {
 ################################################################################
 # sources of the running system
 
+# base_of <OpenCCU revision>: prints the OpenCCU-Base revision which this
+# revision of OpenCCU builds
+base_of() {
+  fetch "${RAW_URL}/${OS_REPO}/$1/${BASE_MK}" "${WORK}/openccu-base.mk" 2>/dev/null || return 1
+  sed -n "s/^OPENCCU_BASE_VERSION[ ${TAB}]*=[ ${TAB}]*//p" "${WORK}/openccu-base.mk" | head -n 1 | tr -d ' \t\r'
+}
+
 # sets BASE_REF to the OpenCCU-Base commit or tag the system was built from
 detect_base() {
-  local version os_ref
+  local version ref base found=""
 
   [ -n "${BASE_REF}" ] && return 0
 
   if [ -s "${ROOT}/etc/openccu-base-version" ]; then
     BASE_REF=$(head -n 1 "${ROOT}/etc/openccu-base-version" | tr -d ' \t\r')
   else
-    # Snapshots carry the OpenCCU commit in their version
-    # (3.89.14.20261209-c9b6bec), releases are tagged with it.
     version=$(system_value VERSION)
     [ -n "${version}" ] || die "no version found in ${ROOT}/VERSION, is this an OpenCCU system?"
     case "${version}" in
-      *-*) os_ref=${version##*-} ;;
-      *) os_ref=${version} ;;
+      *[!A-Za-z0-9._-]*) die "unexpected version in ${ROOT}/VERSION: ${version}" ;;
     esac
-    case "${os_ref}" in
-      '' | *[!A-Za-z0-9._]*) die "unexpected version in ${ROOT}/VERSION: ${version}" ;;
+
+    # The version names the day of the build, not the commit
+    # (3.89.14.20261215). A release is tagged with it. A snapshot is named
+    # with its commit by the commit which publishes it:
+    # "snapshot bump [3.89.14.20261215-77fefa5]"
+    echo "${version}" >"${WORK}/os.refs"
+    if fetch "${API_URL}/repos/${OS_REPO}/commits?path=${SNAPSHOT_FILE}&per_page=100" \
+      "${WORK}/snapshots" api 2>/dev/null; then
+      grep -o 'snapshot bump \[[^]"]*\]' "${WORK}/snapshots" |
+        awk -v bump="snapshot bump [${version}-" '
+          index($0, bump) == 1 {
+            commit = substr($0, length(bump) + 1)
+            sub(/\]$/, "", commit)
+            if (commit ~ /^[0-9a-f]+$/) {
+              print commit
+            }
+          }' | sort -u >>"${WORK}/os.refs"
+    fi
+
+    # more than one snapshot can be built on a day, or a snapshot and a
+    # release: the sources are known if all of them build the same ones
+    while IFS= read -r ref; do
+      base=$(base_of "${ref}") || continue
+      case "${base}" in
+        '' | *[!A-Za-z0-9._/-]*) continue ;;
+      esac
+      case " ${found} " in
+        *" ${base} "*) ;;
+        *) found="${found:+${found} }${base}" ;;
+      esac
+    done <"${WORK}/os.refs"
+    case "${found}" in
+      '') die "cannot find out which OpenCCU-Base version ${version} was built from:
+       it is neither a release nor one of the last snapshots of ${OS_REPO}
+       (use --base <commit> to name it)" ;;
+      *' '*) die "version ${version} was built more than once, from different OpenCCU-Base
+       versions: ${found}
+       (use --base <commit> to name the one of this system)" ;;
     esac
-    fetch "${RAW_URL}/${OS_REPO}/${os_ref}/${BASE_MK}" "${WORK}/openccu-base.mk" ||
-      die "cannot find out which OpenCCU-Base version ${version} was built from
-       (use --base <commit> to name it)"
-    BASE_REF=$(sed -n "s/^OPENCCU_BASE_VERSION[ ${TAB}]*=[ ${TAB}]*//p" "${WORK}/openccu-base.mk" | head -n 1 | tr -d ' \t\r')
+    BASE_REF=${found}
   fi
 
   case "${BASE_REF}" in
