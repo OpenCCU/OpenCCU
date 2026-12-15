@@ -156,6 +156,10 @@ class AdminPasswordResetTest(unittest.TestCase):
         self.assertIn("Admin password reset started", self.run_init())
         self.assertFalse(flag.exists())
         self.wait_for_call("reset -w 300")
+        # the reset runs in the background, piped to the logger mock: wait for
+        # it as well, so that it does not write into the temporary directory
+        # while it is removed (rmtree: "Directory not empty")
+        self.wait_for_call("logger -t resetAdminPasswords")
 
     def test_rega_start_without_flag_does_nothing(self):
         self.assertEqual(self.run_init(), "")
