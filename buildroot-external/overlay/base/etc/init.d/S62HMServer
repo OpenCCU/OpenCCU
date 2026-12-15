@@ -106,6 +106,17 @@ init() {
 
   if [[ -n "${HM_HMIP_DEV}" ]]; then
 
+    # HMIPServer cannot read a metaData.conf without content (e.g. 0 bytes
+    # after a power loss while it was written): its metadata then stay unset,
+    # so that e.g. the channel parameters of a HmIPW-DRBL4 are not shown and
+    # no new metadata can be saved. A missing file is created anew, so an
+    # empty one is removed (cf. https://github.com/OpenCCU/OpenCCU/issues/4612)
+    metadata=/etc/config/crRFD/data/metaData.conf
+    if [[ -f "${metadata}" ]] && ! grep -q '[^[:space:]]' "${metadata}"; then
+      echo -n "WARNING: removed empty ${metadata}, "
+      rm -f "${metadata}"
+    fi
+
     # if no raw uart is used to connect to the rf module (e.g. HmIP-RFUSB)
     # we have to set the device node
     if [[ "${HM_HMIP_DEVNODE}" != "${HM_HMRF_DEVNODE}" ]] ||
