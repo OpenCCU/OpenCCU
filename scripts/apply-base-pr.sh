@@ -1243,10 +1243,17 @@ detect_base() {
     # more than one snapshot can be built on a day, or a snapshot and a
     # release: the sources are known if all of them build the same ones
     while IFS= read -r ref; do
-      base=$(base_of "${ref}") || continue
+      base=$(base_of "${ref}") || base=""
       case "${base}" in
-        '' | *[!A-Za-z0-9._/-]*) continue ;;
+        *[!A-Za-z0-9._/-]*) base="" ;;
       esac
+      if [ -z "${base}" ]; then
+        # not every version is a release, but a snapshot which is known
+        # must not be left out: another one may build other sources
+        [ "${ref}" = "${version}" ] && continue
+        die "cannot find out which OpenCCU-Base version snapshot ${version}-${ref} was built from
+       (please try again, or use --base <commit> to name it)"
+      fi
       case " ${found} " in
         *" ${base} "*) ;;
         *) found="${found:+${found} }${base}" ;;

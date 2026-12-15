@@ -1024,6 +1024,9 @@ class ApplyBasePrTest(unittest.TestCase):
 
         # two snapshots of a day
         published(f"{SYSTEM_VERSION}-abc1234", f"{SYSTEM_VERSION}-def5678")
+        result = self.run_script("-n", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"snapshot {SYSTEM_VERSION}-def5678", result.stderr)
         sources("def5678", self.base)
         result = self.run_script("-n", "1", check=True)
         self.assertIn("change  /www/rega/pages/index.htm", result.stdout)
