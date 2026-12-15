@@ -64,8 +64,14 @@ init() {
         loghost_port=${LOGHOST##*:}
         ;;
     esac
+    # only digits, without leading zeros and at most 5 of them, so that the
+    # range check cannot fail on a number too large for the shell
     case "${loghost_port}" in
       ''|*[!0-9]*) loghost_port=514 ;;
+    esac
+    loghost_port=${loghost_port#"${loghost_port%%[!0]*}"}
+    case "${loghost_port}" in
+      ''|??????*) loghost_port=514 ;;
     esac
     if [[ "${loghost_port}" -lt 1 ]] || [[ "${loghost_port}" -gt 65535 ]]; then
       loghost_port=514
