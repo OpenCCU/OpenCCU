@@ -62,6 +62,17 @@ if [[ -d "${TMPDIR}" ]]; then
   # make sure ReGaHSS saves its current settings
   echo 'load tclrega.so; rega system.Save()' | tclsh >/dev/null 2>&1
 
+  # a .nobackup in /usr/local itself or in a folder of the settings or the
+  # add-ons would leave them out of the backup (--exclude-tag below) and
+  # make it useless, e.g. created by a CustomStoragePath of /usr/local
+  # (cf. https://github.com/OpenCCU/OpenCCU/issues/4868), so it is removed
+  for dir in /usr/local /usr/local/etc /usr/local/etc/config /usr/local/addons; do
+    if [[ -e "${dir}/.nobackup" ]]; then
+      rm -f "${dir}/.nobackup"
+      /usr/bin/logger -t createBackup -p user.warn "removed ${dir}/.nobackup, it would leave ${dir} out of the backup"
+    fi
+  done
+
   # create a tar.gz of /usr/local
   set +e # disable abort on error
   /bin/tar -C / --owner=root --group=root --exclude=usr/local/tmp --exclude="usr/local/.*" --exclude=usr/local/lost+found --exclude="${BACKUPDIR}" --exclude=usr/local/eQ-3-Backup --exclude-tag=.nobackup --one-file-system --ignore-failed-read --warning=no-file-changed -czf "${TMPDIR}/usr_local.tar.gz" usr/local 2>/dev/null

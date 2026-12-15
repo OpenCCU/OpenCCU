@@ -61,7 +61,28 @@ init() {
   # users can override the storagePath by specifying an own storage
   # path in /etc/config/CustomStoragePath
   if [[ -f /etc/config/CustomStoragePath ]]; then
-    storagePath=$(cat /etc/config/CustomStoragePath)
+    customPath=$(cat /etc/config/CustomStoragePath)
+
+    # a folder that contains the settings or the add-ons (e.g. /usr/local or
+    # /) cannot be used: its .nobackup (see below) would leave them out of
+    # every system backup (cf. https://github.com/OpenCCU/OpenCCU/issues/4868)
+    realPath=$(realpath "${customPath}" 2>/dev/null)
+    customPathUsable=true
+    if [[ -n "${realPath}" ]]; then
+      for protectedPath in /usr/local/etc/config /usr/local/addons; do
+        case "${protectedPath}/" in
+          "${realPath%/}/"*) customPathUsable=false ;;
+        esac
+      done
+    fi
+
+    if [[ "${customPathUsable}" == "true" ]]; then
+      storagePath=${customPath}
+    else
+      echo -n "WARNING: CustomStoragePath ${customPath} ignored (contains the settings or add-ons), "
+      # remove the .nobackup created there before
+      rm -f "${realPath%/}/.nobackup"
+    fi
   fi
 
   # in case a storagePath is specified we make sure it is setup
