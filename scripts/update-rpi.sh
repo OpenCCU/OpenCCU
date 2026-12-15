@@ -47,8 +47,10 @@ RPI_OWNER="raspberrypi"
 RPI_CONFIG="buildroot-external/configs/rpi4.config"
 LINUX_HASH_FILE="buildroot-external/patches/linux/linux.hash"
 
-# maximum number of firmware builds (extra/git_hash changes) to inspect
-FIRMWARE_MAX_BUILDS=25
+# firmware builds (extra/git_hash changes) are queried in pages, up to a
+# maximum number of pages
+FIRMWARE_BUILDS_PER_PAGE=100
+FIRMWARE_BUILDS_MAX_PAGES=10
 
 # GET request to the GitHub REST API (path relative to api.github.com)
 function rpi_github_api() {
@@ -125,11 +127,12 @@ function rpi_firmware_commit_until() {
 }
 
 # firmware commits which changed extra/git_hash (i.e. new kernel builds),
-# newest first, optionally limited to a time range
+# newest first, optionally limited to a time range (one page of results)
 function rpi_firmware_builds() {
   local since=${1}
   local until=${2}
-  local query="sha=master&path=extra/git_hash&per_page=${FIRMWARE_MAX_BUILDS}"
+  local page=${3:-1}
+  local query="sha=master&path=extra/git_hash&per_page=${FIRMWARE_BUILDS_PER_PAGE}&page=${page}"
 
   if [[ -n "${since}" ]]; then
     query+="&since=${since}"
@@ -208,14 +211,15 @@ function kernel_cutoff_date() {
 function select_firmware_release() {
   local kernel_sha=${1}
   local kernel_date=${2}
-  local first last tag sha day
+  local first tag sha day
 
+  # a firmware release can not be (much) older than its kernel, but may be
+  # published any time later
   first=$(date_shift "${kernel_date}" -7 | cut -c1-10 | tr -d '-')
-  last=$(date_shift "${kernel_date}" 60 | cut -c1-10 | tr -d '-')
 
   while read -r tag sha; do
     day=${tag#1.}
-    if [[ "${day}" < "${first}" || "${day}" > "${last}" ]]; then
+    if [[ "${day}" < "${first}" ]]; then
       continue
     fi
     if git_hash_matches "$(rpi_firmware_kernel_commit "${sha}")" "${kernel_sha}"; then
@@ -230,14 +234,31 @@ function select_firmware_release() {
 function select_firmware_exact_build() {
   local kernel_sha=${1}
   local kernel_date=${2}
-  local builds i
+  local since builds=() chunk page i head
 
-  mapfile -t builds < <(rpi_firmware_builds "$(date_shift "${kernel_date}" -1)" "")
-  for i in "${!builds[@]}"; do
+  # all kernel builds since the kernel commit (newest first)
+  since=$(date_shift "${kernel_date}" -1)
+  for ((page = 1; page <= FIRMWARE_BUILDS_MAX_PAGES; page++)); do
+    mapfile -t chunk < <(rpi_firmware_builds "${since}" "" "${page}")
+    builds+=("${chunk[@]}")
+    if [[ ${#chunk[@]} -lt ${FIRMWARE_BUILDS_PER_PAGE} ]]; then
+      break
+    fi
+  done
+
+  # the build of the kernel follows the kernel commit shortly, so search
+  # from the oldest build on
+  for ((i = ${#builds[@]} - 1; i >= 0; i--)); do
     if git_hash_matches "$(rpi_firmware_kernel_commit "${builds[i]}")" "${kernel_sha}"; then
       if [[ ${i} -eq 0 ]]; then
-        # no newer kernel build yet, use the newest firmware commit
-        resolve_latest_github_head_commit "${RPI_OWNER}" firmware
+        # no newer kernel build yet, use the newest firmware commit unless a
+        # newer kernel build arrived in the meantime
+        head=$(resolve_latest_github_head_commit "${RPI_OWNER}" firmware)
+        if git_hash_matches "$(rpi_firmware_kernel_commit "${head}")" "${kernel_sha}"; then
+          echo "${head}"
+        else
+          echo "${builds[i]}"
+        fi
       else
         # last firmware commit before the next kernel build
         rpi_commit_parent firmware "${builds[i - 1]}"
@@ -253,27 +274,35 @@ function select_firmware_exact_build() {
 function select_firmware_fallback() {
   local kernel_version=${1}
   local cutoff=${2}
-  local builds i fw_kernel_sha fw_kernel_version sha
+  local builds page build newer="" fw_kernel_sha fw_kernel_version sha
 
-  mapfile -t builds < <(rpi_firmware_builds "" "${cutoff}")
-  for i in "${!builds[@]}"; do
-    fw_kernel_sha=$(rpi_firmware_kernel_commit "${builds[i]}")
-    if [[ -z "${fw_kernel_sha}" ]]; then
-      continue
+  # kernel builds up to the cutoff date, newest first, page by page
+  for ((page = 1; page <= FIRMWARE_BUILDS_MAX_PAGES; page++)); do
+    mapfile -t builds < <(rpi_firmware_builds "" "${cutoff}" "${page}")
+    for build in "${builds[@]}"; do
+      fw_kernel_sha=$(rpi_firmware_kernel_commit "${build}")
+      fw_kernel_version=""
+      if [[ -n "${fw_kernel_sha}" ]]; then
+        fw_kernel_version=$(rpi_kernel_version "${fw_kernel_sha}" || true)
+      fi
+      if [[ -z "${fw_kernel_version}" ]] \
+        || [[ "$(kernel_series "${fw_kernel_version}")" != "$(kernel_series "${kernel_version}")" ]] \
+        || version_gt "${fw_kernel_version}" "${kernel_version}"; then
+        newer=${build}
+        continue
+      fi
+      if [[ -z "${newer}" ]]; then
+        sha=$(rpi_firmware_commit_until "${cutoff}")
+      else
+        # last firmware commit before the next (unsuitable) kernel build
+        sha=$(rpi_commit_parent firmware "${newer}")
+      fi
+      echo "${sha}|${fw_kernel_version}"
+      return 0
+    done
+    if [[ ${#builds[@]} -lt ${FIRMWARE_BUILDS_PER_PAGE} ]]; then
+      break
     fi
-    fw_kernel_version=$(rpi_kernel_version "${fw_kernel_sha}" || true)
-    if [[ -z "${fw_kernel_version}" ]] \
-      || [[ "$(kernel_series "${fw_kernel_version}")" != "$(kernel_series "${kernel_version}")" ]] \
-      || version_gt "${fw_kernel_version}" "${kernel_version}"; then
-      continue
-    fi
-    if [[ ${i} -eq 0 ]]; then
-      sha=$(rpi_firmware_commit_until "${cutoff}")
-    else
-      sha=$(rpi_commit_parent firmware "${builds[i - 1]}")
-    fi
-    echo "${sha}|${fw_kernel_version}"
-    return 0
   done
 }
 
