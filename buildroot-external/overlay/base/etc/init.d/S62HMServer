@@ -40,7 +40,37 @@ init() {
   # check if we have an external loghost and if so, modify
   # the SYSLOG appender in log4j2.xml accordingly.
   if [[ -n "${LOGHOST}" ]]; then
-    sed -i "s|host=\"127\.0\.0\.1\"|host=\"${LOGHOST}\"|" /var/etc/log4j2.xml
+    # LOGHOST may carry a port as syslogd (S07logging) accepts it:
+    # "host:port" or "[ipv6]:port". The Syslog appender of log4j2 takes host
+    # and port apart, port 514 if none or an invalid one is given
+    # (cf. https://github.com/OpenCCU/OpenCCU/issues/4880)
+    loghost_host=${LOGHOST}
+    loghost_port=514
+    case "${LOGHOST}" in
+      \[*\]:*)
+        loghost_host=${LOGHOST%%]:*}
+        loghost_host=${loghost_host#\[}
+        loghost_port=${LOGHOST##*]:}
+        ;;
+      \[*\])
+        loghost_host=${LOGHOST#\[}
+        loghost_host=${loghost_host%]}
+        ;;
+      *:*:*)
+        # an IPv6 address without port
+        ;;
+      *:*)
+        loghost_host=${LOGHOST%:*}
+        loghost_port=${LOGHOST##*:}
+        ;;
+    esac
+    case "${loghost_port}" in
+      ''|*[!0-9]*) loghost_port=514 ;;
+    esac
+    if [[ "${loghost_port}" -lt 1 ]] || [[ "${loghost_port}" -gt 65535 ]]; then
+      loghost_port=514
+    fi
+    sed -i "s|host=\"127\.0\.0\.1\" port=\"514\"|host=\"${loghost_host}\" port=\"${loghost_port}\"|" /var/etc/log4j2.xml
     sed -i "/AppenderRef ref=\"File\"/a\\    <AppenderRef ref=\"SYSLOG\"\\/>" /var/etc/log4j2.xml
   fi
 
