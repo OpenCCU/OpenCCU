@@ -9,7 +9,7 @@
 # rpi-eeprom repository (>100 MB), which contains every firmware release.
 # The paths use the real firmware directory, because the "stable" symlink
 # is not resolved by raw.githubusercontent.com.
-RPI_EEPROM_VERSION = 47a606a66c49b27ab0b2e0eeb94b83af7c2dfb0b
+RPI_EEPROM_VERSION = 01cbc9fa3889bcfdd2ec934a283d87c7b2813c54
 RPI_EEPROM_SITE = https://raw.githubusercontent.com/raspberrypi/rpi-eeprom/$(RPI_EEPROM_VERSION)
 RPI_EEPROM_SOURCE = LICENSE
 RPI_EEPROM_LICENSE = BSD-3-Clause, MIT, uIP, custom
@@ -19,13 +19,13 @@ RPI_EEPROM_INSTALL_IMAGES = YES
 ifeq ($(BR2_PACKAGE_RPI_EEPROM_RPI4),y)
   # Raspberry Pi 4 (2711)
   RPI_EEPROM_SOC = 2711
-  RPI_EEPROM_FIRMWARE_PATH = firmware-2711/latest/pieeprom-2026-11-17.bin
+  RPI_EEPROM_FIRMWARE_PATH = firmware-2711/latest/pieeprom-2026-12-15.bin
   RPI_EEPROM_RECOVERY_PATH = firmware-2711/latest/recovery.bin
   RPI_EEPROM_VL805_PATH = firmware-2711/latest/vl805-000138c0.bin
 else ifeq ($(BR2_PACKAGE_RPI_EEPROM_RPI5),y)
   # Raspberry Pi 5 (2712)
   RPI_EEPROM_SOC = 2712
-  RPI_EEPROM_FIRMWARE_PATH = firmware-2712/latest/pieeprom-2026-12-02.bin
+  RPI_EEPROM_FIRMWARE_PATH = firmware-2712/latest/pieeprom-2026-12-15.bin
   RPI_EEPROM_RECOVERY_PATH = firmware-2712/latest/recovery.bin
 endif
 
