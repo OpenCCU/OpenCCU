@@ -183,6 +183,21 @@ function report_update_version_label() {
   fi
 }
 
+# Report the previous and new version of the update explicitly, e.g. when
+# an update script changes more than one package or the version can not be
+# read from the version file of the dependency update workflow. Used for the
+# PR branch name and metadata instead of the version file. No-op outside of
+# GitHub Actions.
+function report_update_versions() {
+  local previous_version=${1}
+  local version=${2}
+
+  if [[ -n "${GITHUB_OUTPUT}" && -n "${version}" ]]; then
+    echo "previous_version=${previous_version}" >>"${GITHUB_OUTPUT}"
+    echo "version=${version}" >>"${GITHUB_OUTPUT}"
+  fi
+}
+
 # Report additional (markdown) details about the update which are appended
 # to the PR body by the dependency update workflow. No-op outside of GitHub
 # Actions.

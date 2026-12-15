@@ -80,16 +80,13 @@ jobs:
             package: rpi-eeprom
             version_file: buildroot-external/package/rpi-eeprom/rpi-eeprom.mk
             version_regex: '^RPI_EEPROM_VERSION = (.*)$'
-          # - slug: rpi-kernel
-          #   script: scripts/update-rpi-kernel.sh
-          #   package: linux-rpi
-          #   version_file: buildroot-external/configs/rpi4.config
-          #   version_regex: '^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="https://github\.com/raspberrypi/linux/archive/([^"]+)\.tar\.gz"$'
-          # - slug: rpi-firmware
-          #   script: scripts/update-rpi-firmware.sh
-          #   package: rpi-firmware
-          #   version_file: buildroot-external/configs/rpi4.config
-          #   version_regex: '^BR2_PACKAGE_RPI_FIRMWARE_VERSION="([^"]+)"$'
+          # rpi kernel and matching rpi-firmware are updated together; the
+          # script reports the versions itself (see update-rpi.sh)
+          - slug: rpi
+            script: scripts/update-rpi.sh
+            package: linux-rpi
+            version_file: buildroot-external/configs/rpi4.config
+            version_regex: '^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=".*archive.([^"]+)\.tar\.gz"$'
           - slug: wiringpi-odroid
             script: scripts/update-wiringpi-odroid.sh
             package: wiringpi-odroid
@@ -144,15 +141,24 @@ jobs:
         if: steps.changes.outputs.changed == 'true'
         env:
           VERSION_LABEL: ${{ steps.update.outputs.version_label }}
+          # update scripts may report the versions themselves
+          # (e.g. when updating more than one package at once)
+          REPORTED_PREVIOUS_VERSION: ${{ steps.update.outputs.previous_version }}
+          REPORTED_VERSION: ${{ steps.update.outputs.version }}
         run: |
-          previous_version=$(git --no-pager show "HEAD:${{ matrix.version_file }}" \
-            | sed -nE 's/${{ matrix.version_regex }}/\1/p' \
-            | head -n1)
-          version=$(sed -nE 's/${{ matrix.version_regex }}/\1/p' '${{ matrix.version_file }}' | head -n1)
-          if [[ -z "${version}" ]]; then
-            version=$(git --no-pager diff -- '${{ matrix.version_file }}' \
-              | sed -nE 's/^\+[^+]*[[:space:]=]+([0-9a-f]{40})$/\1/p' \
+          if [[ -n "${REPORTED_VERSION}" ]]; then
+            previous_version=${REPORTED_PREVIOUS_VERSION}
+            version=${REPORTED_VERSION}
+          else
+            previous_version=$(git --no-pager show "HEAD:${{ matrix.version_file }}" \
+              | sed -nE 's/${{ matrix.version_regex }}/\1/p' \
               | head -n1)
+            version=$(sed -nE 's/${{ matrix.version_regex }}/\1/p' '${{ matrix.version_file }}' | head -n1)
+            if [[ -z "${version}" ]]; then
+              version=$(git --no-pager diff -- '${{ matrix.version_file }}' \
+                | sed -nE 's/^\+[^+]*[[:space:]=]+([0-9a-f]{40})$/\1/p' \
+                | head -n1)
+            fi
           fi
 
           if [[ "${version}" =~ ^[0-9a-f]{40}$ ]]; then
@@ -195,6 +201,22 @@ jobs:
               echo "::warning::OpenCCU-Base source patches or generated assets require an update."
               echo "patch_warning=true" >>"${GITHUB_OUTPUT}"
               exit 0
+            fi
+            exit 0
+          fi
+
+          if [[ "${PACKAGE}" == "linux-rpi" ]]; then
+            # the rpi kernel patches are board patches shared by rpi3/rpi4/rpi5
+            # (board/rpi*/patches/linux), only check them if the kernel changed
+            if ! git --no-pager diff -U0 -- buildroot-external/configs/rpi5.config \
+              | grep '^+BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=' >/dev/null; then
+              echo "rpi kernel unchanged, skipping patch apply check."
+              exit 0
+            fi
+            make PRODUCT=rpi5 build-rpi5/.config
+            if ! make -C build-rpi5 linux-dirclean linux-patch; then
+              echo "::warning::Patch apply check failed for the rpi kernel. The board patches (buildroot-external/board/rpi5/patches/linux) likely require an update."
+              echo "patch_warning=true" >>"${GITHUB_OUTPUT}"
             fi
             exit 0
           fi
