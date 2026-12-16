@@ -37,6 +37,7 @@ The script downloads the OpenCCU-Base sources the system was built from (about 1
 - `sh /tmp/apply-base-pr.sh 479 487` applies several pull requests together. Each run replaces the pull requests of the run before, so the system always holds exactly the pull requests of the last run.
 - `sh /tmp/apply-base-pr.sh --status` shows the applied pull requests and the changed files.
 - `sh /tmp/apply-base-pr.sh --revert` restores the original files. A firmware update does the same, because the saved files and the list of changes are kept in the root filesystem (`/usr/share/apply-base-pr`).
+- `sh /tmp/apply-base-pr.sh -k 479` keeps the downloaded sources in `/usr/local/tmp/apply-base-pr-cache` for later runs. `--prune-cache` removes the kept sources of other OpenCCU-Base versions, e.g. after a firmware update.
 - `sh /tmp/apply-base-pr.sh --help` lists the remaining options.
 
 Limits:

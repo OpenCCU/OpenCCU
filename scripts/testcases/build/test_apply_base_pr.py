@@ -1073,6 +1073,40 @@ class ApplyBasePrTest(unittest.TestCase):
         self.assertIn("Using the downloaded", result.stdout)
         shutil.rmtree(cache)
 
+    def test_prunes_the_kept_sources_of_other_versions(self):
+        self.system()
+        self.pull_request(1, self.other_changes)
+        cache = self.work / "apply-base-pr-cache"
+
+        def run(*args):
+            return subprocess.run(
+                self.keeping_command(*args), env=self.keeping_environment(),
+                capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+        result = run("-n", "-k", "1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        stale = cache / f"{'0' * 40}.tar.gz"
+        stale.write_bytes(b"sources of another version")
+        # a download of another run, which is not complete yet
+        partial = cache / f"{self.base}.tar.gz.abc123"
+        partial.write_bytes(b"part")
+
+        # a dry run only names them
+        result = run("-n", "--prune-cache", "1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"Would remove the kept OpenCCU-Base sources {'0' * 40}",
+                      result.stdout)
+        self.assertTrue(stale.exists())
+
+        result = run("-y", "--prune-cache", "1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"Removed the kept OpenCCU-Base sources {'0' * 40}",
+                      result.stdout)
+        self.assertIn("Using the downloaded", result.stdout)
+        self.assertEqual(sorted(path.name for path in cache.iterdir()),
+                         sorted([f"{self.base}.tar.gz", partial.name]))
+        shutil.rmtree(cache)
+
     def test_stopped_download_is_not_left_with_the_kept_sources(self):
         self.system()
         self.pull_request(1, self.other_changes)
