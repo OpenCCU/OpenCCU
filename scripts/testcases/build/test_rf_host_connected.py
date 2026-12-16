@@ -31,8 +31,14 @@ rmmod() { echo "rmmod $*" >>"$CALLS"; }
 modprobe() { echo "modprobe $*" >>"$CALLS"; }
 modinfo() { [ -n "$LOADABLE" ]; }
 sleep() { :; }
-start-stop-daemon() { :; }
+start_stop_daemon() { :; }
 """
+
+
+def posix_names(script):
+    """BusyBox ash does not allow "-" in a function name: rename the call to
+    match the fake."""
+    return script.replace("start-stop-daemon", "start_stop_daemon")
 
 
 def part(source, begin, end):
@@ -71,7 +77,7 @@ class HbRfEthDisconnectTest(unittest.TestCase):
                          ("/var/hm_mode", self.root / "hm_mode")):
             script = script.replace(old, str(new))
         path = self.root / "s47.sh"
-        path.write_text(script)
+        path.write_text(posix_names(script))
         result = subprocess.run([*SHELL, str(path)], capture_output=True, text=True,
                                 timeout=20, env=dict(os.environ, CALLS=str(self.calls)))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -136,7 +142,7 @@ class Eq3CharLoopUnloadTest(unittest.TestCase):
             script = FAKES + part(S60.read_text(), "\nstop() {", "\nrestart() {")
             script = script.replace("-c /dev/eq3loop", f"-e {device}")
             path = root / "s60.sh"
-            path.write_text(f"PIDFILE={pidfile}\n{script}\nstop\n")
+            path.write_text(posix_names(f"PIDFILE={pidfile}\n{script}\nstop\n"))
             env = dict(os.environ, CALLS=str(calls), LOADABLE="1" if loadable else "")
             result = subprocess.run([*SHELL, str(path)], capture_output=True, text=True,
                                     timeout=20, env=env)
@@ -171,7 +177,7 @@ modprobe() {{ echo "modprobe $*" >>"$CALLS"; WORKS=1; : >"{device}"; }}
             init = init.replace("-c /dev/eq3loop", f"-e {device}")
             init = init.replace(">/var/etc/multimacd.conf", f">{root / 'multimacd.conf'}")
             path = root / "s60.sh"
-            path.write_text(f"STEPS=3\n{fakes}\n{init}\ninit\n")
+            path.write_text(posix_names(f"STEPS=3\n{fakes}\n{init}\ninit\n"))
             env = dict(os.environ, CALLS=str(calls), WORKS="1" if works else "")
             result = subprocess.run([*SHELL, str(path)], capture_output=True, text=True,
                                     timeout=20, env=env)
