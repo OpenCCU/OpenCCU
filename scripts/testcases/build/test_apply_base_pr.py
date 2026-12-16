@@ -1090,6 +1090,9 @@ class ApplyBasePrTest(unittest.TestCase):
         # a download of another run, which is not complete yet
         partial = cache / f"{self.base}.tar.gz.abc123"
         partial.write_bytes(b"part")
+        # a file which the script does not keep
+        foreign = cache / "backup.tar.gz"
+        foreign.write_bytes(b"not kept by the script")
 
         # a dry run only names them
         result = run("-n", "--prune-cache", "1")
@@ -1104,8 +1107,29 @@ class ApplyBasePrTest(unittest.TestCase):
                       result.stdout)
         self.assertIn("Using the downloaded", result.stdout)
         self.assertEqual(sorted(path.name for path in cache.iterdir()),
-                         sorted([f"{self.base}.tar.gz", partial.name]))
+                         sorted([f"{self.base}.tar.gz", partial.name,
+                                 foreign.name]))
         shutil.rmtree(cache)
+
+    def test_prunes_no_sources_behind_a_symbolic_link(self):
+        self.system()
+        self.pull_request(1, self.other_changes)
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        archive = elsewhere / f"{'0' * 40}.tar.gz"
+        archive.write_bytes(b"not kept by the script")
+        cache = self.work / "apply-base-pr-cache"
+        cache.symlink_to(elsewhere)
+
+        result = subprocess.run(
+            self.keeping_command("-y", "--prune-cache", "1"),
+            env=self.keeping_environment(), capture_output=True, text=True,
+            stdin=subprocess.DEVNULL)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("is a symbolic link, the kept sources are not removed",
+                      result.stdout + result.stderr)
+        self.assertTrue(archive.exists())
+        cache.unlink()
 
     def test_stopped_download_is_not_left_with_the_kept_sources(self):
         self.system()

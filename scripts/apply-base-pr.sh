@@ -1285,18 +1285,30 @@ detect_base() {
 # prune_cache <directory>: removes the kept source archives of other
 # OpenCCU-Base versions than BASE_REF (--prune-cache). A dry run only names
 # them: it does not take the lock, so another run may still read them.
+# Only files named like the archives fetch_base keeps are removed, and none
+# behind a symbolic link, which may lead to a directory of someone else.
 prune_cache() {
-  local cache="$1" file name
+  local cache="$1" file name commit
 
+  if [ -L "${cache}" ]; then
+    warn "${cache} is a symbolic link, the kept sources are not removed"
+    return 0
+  fi
   [ -d "${cache}" ] || return 0
   for file in "${cache}"/*.tar.gz; do
     [ -f "${file}" ] || continue
+    [ -L "${file}" ] && continue
     name=${file##*/}
-    [ "${name}" = "${BASE_REF}.tar.gz" ] && continue
+    commit=${name%.tar.gz}
+    case "${commit}" in
+      *[!0-9a-f]*) continue ;;
+    esac
+    [ "${#commit}" -eq 40 ] || continue
+    [ "${commit}" = "${BASE_REF}" ] && continue
     if [ "${DRY_RUN}" -eq 1 ]; then
-      info "Would remove the kept OpenCCU-Base sources ${name%.tar.gz}"
+      info "Would remove the kept OpenCCU-Base sources ${commit}"
     elif rm -f "${file}"; then
-      info "Removed the kept OpenCCU-Base sources ${name%.tar.gz}"
+      info "Removed the kept OpenCCU-Base sources ${commit}"
     else
       warn "cannot remove ${file}"
     fi
