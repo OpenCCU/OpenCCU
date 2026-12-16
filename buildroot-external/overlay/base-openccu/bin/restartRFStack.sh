@@ -117,11 +117,13 @@ wait_board() {
 # returns 0 if multimacd has the radio module of an HB-RF-ETH open
 module_open() {
   eth_used || return 0
-  ls -l "${PROCDIR}/$(cat "${RUNDIR}/multimacd.pid" 2>/dev/null)/fd" 2>/dev/null | grep -q "raw-uart"
-}
-
-multimacd_usable() {
-  devices_present && module_open
+  local fd
+  for fd in "${PROCDIR}/$(cat "${RUNDIR}/multimacd.pid" 2>/dev/null)/fd/"*; do
+    case "$(readlink "${fd}")" in
+      *raw-uart*) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 # restart multimacd until it has its devices and the radio module. Gives up
@@ -183,7 +185,7 @@ cleanup() {
   local service
   # ended early: never leave the RF stack without the monit watchdog, but do
   # not let monit start rfd and HMIPServer while multimacd lacks its devices
-  if [ "${MULTIMACD_RESTARTED}" -eq 1 ] && ! multimacd_usable; then
+  if [ "${MULTIMACD_RESTARTED}" -eq 1 ] && ! { devices_present && module_open; }; then
     case " ${UNMONITORED} " in
       *" rfd "*|*" HMIPServer "*) without_devices ;;
     esac
