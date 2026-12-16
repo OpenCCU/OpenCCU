@@ -113,6 +113,7 @@ jobs:
           python3 scripts/testcases/build/test_explicit_arch.py -v
           python3 scripts/testcases/build/test_rf_factory_reset.py -v
           python3 scripts/testcases/build/test_rf_stack_restart.py -v
+          python3 scripts/testcases/build/test_rf_host_connected.py -v
           python3 scripts/testcases/build/test_monit_lighttpd.py -v
           python3 scripts/testcases/build/test_oci_multicast_route.py -v
           python3 scripts/testcases/build/test_led_lifecycle.py -v

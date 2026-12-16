@@ -46,6 +46,10 @@ identify_rf_hardware() {
   # kernel module
   HB_RF_ETH_ADDRESS=$(head -1 /etc/config/hb_rf_eth 2>/dev/null | tr -d '[:space:]')
   if [[ -n "${HB_RF_ETH_ADDRESS}" ]]; then
+    # remember that this system connects the HB-RF-ETH itself, so that stop()
+    # only disconnects a connection which was set up here
+    touch /var/run/hb_rf_eth.connected
+
     if [[ ! -e /sys/module/hb_rf_eth/parameters/connect ]]; then
 
       # load the hb_rf_eth kernel module
@@ -570,7 +574,9 @@ stop() {
   # to an associated HB-RF-ETH or otherwise a host machine (in case of
   # a docker environment) will continue to connect to the HB-RF-ETH
   # even thought e.g. the docker is stopped.
-  if [[ -f "/etc/config/hb_rf_eth" ]] &&
+  # A connection set up by the host of a docker environment is left alone, also
+  # if /etc/config/hb_rf_eth exists (it enables the monit checks).
+  if [[ -f /var/run/hb_rf_eth.connected ]] &&
      [[ -f "/sys/module/hb_rf_eth/parameters/connect" ]]; then
     # since the hb-rf-eth does not have a disconnect parameter
     # we send a simple '-' which should disconnect it.
@@ -578,6 +584,7 @@ stop() {
 
     # unload hb-rf-eth module as well
     rmmod hb-rf-eth 2>/dev/null
+    rm -f /var/run/hb_rf_eth.connected
   fi
 }
 

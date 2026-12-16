@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -77,6 +78,12 @@ case "$(basename "$0") $1" in
     if [ "$n" -gt "${MMD_FAILS:-0}" ]; then
       touch "$DEVDIR/mmd_bidcos" "$DEVDIR/mmd_hmip"
     fi
+    # multimacd opens the radio module, unless OPEN_FAILS restarts are to fail
+    rm -rf "$PROCDIR"/*/fd/3
+    if [ "$n" -gt "${OPEN_FAILS:-0}" ] && [ -n "$MMDPID" ]; then
+      mkdir -p "$PROCDIR/$MMDPID/fd"
+      ln -s /dev/raw-uart "$PROCDIR/$MMDPID/fd/3"
+    fi
     if [ -n "$KILL_ON_MMD" ]; then kill -TERM "$script"; fi
     if [ -n "$ORPHAN_ON_MMD" ] && [ ! -e "$STATE/orphan" ]; then
       touch "$STATE/orphan"
@@ -99,7 +106,8 @@ class RFStackRestartTest(unittest.TestCase):
     def run_script(self, running, hold_lock=False, kill9_on_stop=False, never_unmonitor=False,
                    mmd_fails=0,
                    kill_on_stop=False, kill_on_mmd=False, orphan_on_mmd=False,
-                   monitor_fails="", returncode=0):
+                   monitor_fails="", returncode=0, eth=None, open_fails=0,
+                   board_back_after=None):
         """Run the real script; running lists the daemons with a live pid."""
         with tempfile.TemporaryDirectory(prefix="rf-stack-") as temp:
             root = Path(temp)
@@ -155,6 +163,20 @@ class RFStackRestartTest(unittest.TestCase):
                              ("    sleep 1", f"    {bindir / 'sleep'} 1")):
                 self.assertIn(old, source)
                 source = source.replace(old, new)
+            # eth: None without an HB-RF-ETH, otherwise is_connected at start
+            procdir = root / "proc"
+            procdir.mkdir()
+            hmmode = root / "hm_mode"
+            ethdir = root / "eth"
+            ethdir.mkdir()
+            if eth is not None:
+                hmmode.write_text("HM_HMRF_DEVTYPE='HB-RF-ETH@192.0.2.1'\n")
+                (ethdir / "is_connected").write_text(f"{eth}\n")
+            for old, new in (("PROCDIR=/proc", f"PROCDIR={procdir}"),
+                             ("HMMODE=/var/hm_mode", f"HMMODE={hmmode}"),
+                             ("ETHDIR=/sys/class/hb-rf-eth/hb-rf-eth", f"ETHDIR={ethdir}")):
+                self.assertIn(old, source)
+                source = source.replace(old, new)
             script = root / "restartRFStack.sh"
             script.write_text(source)
 
@@ -165,6 +187,9 @@ class RFStackRestartTest(unittest.TestCase):
             if kill_on_stop:
                 env["KILL_ON_STOP"] = "1"
             env["MONITOR_FAILS"] = monitor_fails
+            env["PROCDIR"] = str(procdir)
+            env["OPEN_FAILS"] = str(open_fails)
+            env["MMDPID"] = str(os.getpid()) if "multimacd" in running else ""
             if kill_on_mmd:
                 env["KILL_ON_MMD"] = "1"
             if kill9_on_stop:
@@ -176,6 +201,12 @@ class RFStackRestartTest(unittest.TestCase):
                 if hold_lock:
                     held = stack.enter_context(open(lock, "w"))
                     fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if board_back_after is not None:
+                    timer = threading.Timer(
+                        board_back_after,
+                        lambda: (ethdir / "is_connected").write_text("1\n"))
+                    timer.start()
+                    stack.callback(timer.cancel)
                 result = subprocess.run([*SHELL, str(script), "HB-RF-ETH session reset"],
                                         capture_output=True, text=True, timeout=20, env=env)
             self.assertEqual(result.returncode, returncode, result.stderr)
@@ -183,6 +214,26 @@ class RFStackRestartTest(unittest.TestCase):
             self.script = script
             self.env = env
             return lines, self.lock_held(lock)
+
+    def test_waits_for_the_board_before_restarting_multimacd(self):
+        lines, _ = self.run_script(("multimacd", "rfd", "HMIPServer"), eth=0,
+                                   board_back_after=1)
+        waiting = [i for i, l in enumerate(lines) if "waiting for the HB-RF-ETH" in l]
+        self.assertEqual(len(waiting), 1)
+        self.assertLess(waiting[0], lines.index("S60multimacd restart"))
+        self.assertIn("S61rfd start", lines)
+
+    def test_restarts_again_if_multimacd_has_no_radio_module(self):
+        lines, _ = self.run_script(("multimacd", "rfd", "HMIPServer"), eth=1, open_fails=1)
+        self.assertEqual(lines.count("S60multimacd restart"), 2)
+        self.assertIn("S61rfd start", lines)
+
+    def test_gives_up_if_multimacd_never_gets_the_radio_module(self):
+        lines, _ = self.run_script(("multimacd", "rfd", "HMIPServer"), eth=1, open_fails=9,
+                                   returncode=1)
+        self.assertEqual(lines.count("S60multimacd restart"), 2)
+        self.assertNotIn("S61rfd start", lines)
+        self.assertTrue(any(l.startswith("triggerAlarm") for l in lines))
 
     @staticmethod
     def lock_held(lock):
