@@ -99,11 +99,28 @@ if [[ -d "${TMPDIR}" ]]; then
   # create sha256 checksum of all files
   (cd "${TMPDIR}" && /usr/bin/sha256sum ./* >signature.sha256)
 
-  # create sbk file
-  /bin/tar -C "${TMPDIR}" --owner=root --group=root -cf "${BACKUPDIR}/${BACKUPFILE}" usr_local.tar.gz signature signature.sha256 key_index firmware_version 2>/dev/null
+  # create sbk file. A file system that updates the time stamps of a file
+  # some time after it was written (e.g. a CIFS share) makes tar report
+  # "file changed as we read it" (exit code 1) although the files are
+  # complete, so only exit code 2 is an error here; the content is checked
+  # below (cf. https://github.com/OpenCCU/OpenCCU/issues/4919)
+  sync
+  set +e # disable abort on error
+  /bin/tar -C "${TMPDIR}" --owner=root --group=root --warning=no-file-changed -cf "${BACKUPDIR}/${BACKUPFILE}" usr_local.tar.gz signature signature.sha256 key_index firmware_version 2>/dev/null
+  if [[ $? -eq 2 ]]; then
+    exit 2
+  fi
+  set -e # re-enable abort on error
 
   # test if the final tar created is a valid tar archive
   /bin/tar -tf "${BACKUPDIR}/${BACKUPFILE}" >/dev/null
+
+  # test if it contains the configuration archive as signed
+  expected=$(grep ' \./usr_local\.tar\.gz$' "${TMPDIR}/signature.sha256" | cut -d' ' -f1)
+  actual=$(/bin/tar -xOf "${BACKUPDIR}/${BACKUPFILE}" usr_local.tar.gz | /usr/bin/sha256sum | cut -d' ' -f1)
+  if [[ -z "${expected}" ]] || [[ "${expected}" != "${actual}" ]]; then
+    exit 1
+  fi
 
   exit 0
 else
