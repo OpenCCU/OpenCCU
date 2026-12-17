@@ -28,8 +28,9 @@ init() {
   # coprocessor device path
   sed "s|^Coprocessor Device Path = /dev/.*$|Coprocessor Device Path = ${HM_HMRF_DEVNODE}|" ${CFG_TEMPLATE_DIR}/multimacd.conf >/var/etc/multimacd.conf
 
-  # make sure /dev/eq3loop exists
-  if [[ ! -c /dev/eq3loop ]]; then
+  # make sure /dev/eq3loop exists and can be opened: in a container the device
+  # node stays behind after the module was unloaded, so it has to be loaded again
+  if [[ ! -c /dev/eq3loop ]] || ! head -c0 /dev/eq3loop >/dev/null 2>&1; then
     # load eq3_char_loop kernel module
     modprobe eq3_char_loop
 
@@ -41,7 +42,7 @@ init() {
       fi
       sleep 1
     done
-    if [[ ${i} -eq ${STEPS} ]]; then
+    if ! head -c0 /dev/eq3loop >/dev/null 2>&1; then
       echo "ERROR: couldn't setup /dev/eq3loop"
       exit 2
     fi
@@ -145,8 +146,12 @@ stop() {
     # is necessary for docker-based environments
     if [[ -c /dev/eq3loop ]]; then
       sleep 2 # wait to settle
-      # load eq3_char_loop kernel module
-      rmmod eq3_char_loop 2>/dev/null
+      # unload eq3_char_loop kernel module, but only if it can be loaded again
+      # from here: a container without the modules of the host kernel would
+      # otherwise be unable to start multimacd again
+      if modinfo eq3_char_loop >/dev/null 2>&1; then
+        rmmod eq3_char_loop 2>/dev/null
+      fi
     fi
   else
     echo "not started"
