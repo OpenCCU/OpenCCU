@@ -163,16 +163,23 @@ init() {
 
   if [[ -n "${HM_HMIP_DEV}" ]]; then
 
-    # HMIPServer cannot read a metaData.conf without content (e.g. 0 bytes
-    # after a power loss while it was written): its metadata then stay unset,
-    # so that e.g. the channel parameters of a HmIPW-DRBL4 are not shown and
-    # no new metadata can be saved. A missing file is created anew, so an
-    # empty one is removed (cf. https://github.com/OpenCCU/OpenCCU/issues/4612)
-    metadata=/etc/config/crRFD/data/metaData.conf
-    if [[ -f "${metadata}" ]] && ! grep -q '[^[:space:]]' "${metadata}"; then
-      echo -n "WARNING: removed empty ${metadata}, "
-      rm -f "${metadata}"
-    fi
+    # HMIPServer cannot read a metaData.conf or linkData.conf without content
+    # (e.g. 0 bytes after a power loss while it was written): its metadata
+    # (e.g. the channel parameters of a HmIPW-DRBL4) or link data (names and
+    # descriptions of direct links) then stay unset and nothing new can be
+    # saved. A missing file is created anew, so an empty one is removed
+    # (cf. https://github.com/OpenCCU/OpenCCU/issues/4612,
+    # https://github.com/OpenCCU/OpenCCU-Base/issues/509)
+    # (only if grep has read the file and found nothing, exit code 1, not
+    # if it could not read it, exit code 2)
+    for datafile in /etc/config/crRFD/data/metaData.conf /etc/config/crRFD/data/linkData.conf; do
+      [[ -f "${datafile}" ]] || continue
+      grep -q '[^[:space:]]' "${datafile}" 2>/dev/null
+      if [[ $? -eq 1 ]]; then
+        echo -n "WARNING: removed empty ${datafile}, "
+        rm -f "${datafile}"
+      fi
+    done
 
     # if no raw uart is used to connect to the rf module (e.g. HmIP-RFUSB)
     # we have to set the device node
