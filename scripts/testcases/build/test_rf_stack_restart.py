@@ -90,7 +90,12 @@ case "$(basename "$0") $1" in
     # a short outage of the board during the first BOARD_FLAPS restarts
     if [ "$n" -le "${BOARD_FLAPS:-0}" ]; then
       echo 0 >"$ETHDIR/is_connected"
-      /bin/sleep 1
+      # reconnect only once the script has noticed the outage (at most 5 s)
+      i=0
+      while [ ! -e "$OUTAGE" ] && [ "$i" -lt 500 ]; do
+        /bin/sleep 0.01
+        i=$((i + 1))
+      done
       echo 1 >"$ETHDIR/is_connected"
     fi
     if [ -n "$KILL_ON_MMD" ]; then kill -TERM "$script"; fi
@@ -116,7 +121,7 @@ class RFStackRestartTest(unittest.TestCase):
                    mmd_fails=0,
                    kill_on_stop=False, kill_on_mmd=False, orphan_on_mmd=False,
                    monitor_fails="", returncode=0, eth=None, open_fails=0,
-                   board_back_after=None, board_flaps=0):
+                   board_back=False, board_flaps=0):
         """Run the real script; running lists the daemons with a live pid."""
         with tempfile.TemporaryDirectory(prefix="rf-stack-") as temp:
             root = Path(temp)
@@ -202,6 +207,7 @@ class RFStackRestartTest(unittest.TestCase):
             env["OPEN_FAILS"] = str(open_fails)
             env["ETHDIR"] = str(ethdir)
             env["BOARD_FLAPS"] = str(board_flaps)
+            env["OUTAGE"] = str(rundir / "restartRFStack.outage")
             env["MMDPID"] = str(os.getpid()) if "multimacd" in running else ""
             if kill_on_mmd:
                 env["KILL_ON_MMD"] = "1"
@@ -214,12 +220,21 @@ class RFStackRestartTest(unittest.TestCase):
                 if hold_lock:
                     held = stack.enter_context(open(lock, "w"))
                     fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                if board_back_after is not None:
-                    timer = threading.Timer(
-                        board_back_after,
-                        lambda: (ethdir / "is_connected").write_text("1\n"))
-                    timer.start()
-                    stack.callback(timer.cancel)
+                if board_back:
+                    done = threading.Event()
+
+                    def reconnect():
+                        # once the script says that it waits for the board
+                        while not (calls.exists() and
+                                   "waiting for the HB-RF-ETH" in calls.read_text()):
+                            if done.wait(0.01):
+                                return
+                        (ethdir / "is_connected").write_text("1\n")
+
+                    thread = threading.Thread(target=reconnect)
+                    thread.start()
+                    stack.callback(thread.join)
+                    stack.callback(done.set)
                 result = subprocess.run([*SHELL, str(script), "HB-RF-ETH session reset"],
                                         capture_output=True, text=True, timeout=20, env=env)
             self.assertEqual(result.returncode, returncode, result.stderr)
@@ -230,7 +245,7 @@ class RFStackRestartTest(unittest.TestCase):
 
     def test_waits_for_the_board_before_restarting_multimacd(self):
         lines, _ = self.run_script(("multimacd", "rfd", "HMIPServer"), eth=0,
-                                   board_back_after=1)
+                                   board_back=True)
         waiting = [i for i, l in enumerate(lines) if "waiting for the HB-RF-ETH" in l]
         self.assertEqual(len(waiting), 1)
         self.assertLess(waiting[0], lines.index("S60multimacd restart"))
