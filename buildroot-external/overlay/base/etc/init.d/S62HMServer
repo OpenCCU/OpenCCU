@@ -170,8 +170,12 @@ init() {
     # saved. A missing file is created anew, so an empty one is removed
     # (cf. https://github.com/OpenCCU/OpenCCU/issues/4612,
     # https://github.com/OpenCCU/OpenCCU-Base/issues/509)
+    # (only if grep has read the file and found nothing, exit code 1, not
+    # if it could not read it, exit code 2)
     for datafile in /etc/config/crRFD/data/metaData.conf /etc/config/crRFD/data/linkData.conf; do
-      if [[ -f "${datafile}" ]] && ! grep -q '[^[:space:]]' "${datafile}"; then
+      [[ -f "${datafile}" ]] || continue
+      grep -q '[^[:space:]]' "${datafile}" 2>/dev/null
+      if [[ $? -eq 1 ]]; then
         echo -n "WARNING: removed empty ${datafile}, "
         rm -f "${datafile}"
       fi
