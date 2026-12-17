@@ -121,7 +121,8 @@ class RFStackRestartTest(unittest.TestCase):
                    mmd_fails=0,
                    kill_on_stop=False, kill_on_mmd=False, orphan_on_mmd=False,
                    monitor_fails="", returncode=0, eth=None, open_fails=0,
-                   board_back=False, board_flaps=0):
+                   board_back=False, board_flaps=0,
+                   board_back_after="waiting for the HB-RF-ETH"):
         """Run the real script; running lists the daemons with a live pid."""
         with tempfile.TemporaryDirectory(prefix="rf-stack-") as temp:
             root = Path(temp)
@@ -173,6 +174,7 @@ class RFStackRestartTest(unittest.TestCase):
                              # the fake devices are plain files
                              ('[ -c "${DEVDIR}/', '[ -e "${DEVDIR}/'),
                              ("TIMEOUT=60", "TIMEOUT=3"),
+                             ("BOARD_LOG=600", "BOARD_LOG=3"),
                              # BusyBox ash may run its own applets before the
                              # PATH, so call the fakes by their path
                              ("  logger -t", f"  {bindir / 'logger'} -t"),
@@ -224,9 +226,9 @@ class RFStackRestartTest(unittest.TestCase):
                     done = threading.Event()
 
                     def reconnect():
-                        # once the script says that it waits for the board
+                        # once the script logged board_back_after
                         while not (calls.exists() and
-                                   "waiting for the HB-RF-ETH" in calls.read_text()):
+                                   board_back_after in calls.read_text()):
                             if done.wait(0.01):
                                 return
                         (ethdir / "is_connected").write_text("1\n")
@@ -252,6 +254,49 @@ class RFStackRestartTest(unittest.TestCase):
         # the restart only happened once the board was back
         self.assertEqual([l for l in lines if l.startswith("board ")], ["board 1"])
         self.assertIn("S61rfd start", lines)
+
+    def test_logs_while_it_waits_for_the_board(self):
+        """A board that stays away is waited for without a limit, logged again and again."""
+        lines, _ = self.run_script(("multimacd", "rfd", "HMIPServer"), eth=0,
+                                   board_back=True, board_back_after="after 6s")
+        still = [l for l in lines if "still waiting for the HB-RF-ETH" in l]
+        self.assertTrue(any("after 3s" in l for l in still), lines)
+        self.assertTrue(any("after 6s" in l for l in still), lines)
+        # no alarm of its own: hb_rf_eth-Check reports the missing connection,
+        # and the stack is restarted once the board is back
+        self.assertFalse(any(l.startswith("triggerAlarm") for l in lines))
+        self.assertIn("S60multimacd restart", lines)
+        self.assertIn("S61rfd start", lines)
+
+    def test_monitrc_enables_the_checks_for_a_board_of_the_host(self):
+        """The HB-RF-ETH checks run with /etc/config/hb_rf_eth or a board in hm_mode."""
+        for monitrc in MONITRCS:
+            with self.subTest(monitrc=str(monitrc.relative_to(ROOT))):
+                match = re.search(r'check program hb_rf_eth-CheckEnabled with path "(.*)"\n',
+                                  monitrc.read_text())
+                self.assertIsNotNone(match)
+                command = match.group(1)
+                self.assertTrue(command.startswith("/bin/sh -c '") and command.endswith("'"))
+                inner = command[len("/bin/sh -c '"):-1]
+                with tempfile.TemporaryDirectory(prefix="rf-monitrc-") as temp:
+                    root = Path(temp)
+                    config = root / "hb_rf_eth"
+                    hmmode = root / "hm_mode"
+                    script = (inner.replace("/etc/config/hb_rf_eth", str(config))
+                              .replace("/var/hm_mode", str(hmmode)))
+                    self.assertNotEqual(script, inner)
+
+                    def enabled():
+                        return subprocess.run([*SHELL, "-c", script]).returncode == 0
+
+                    self.assertFalse(enabled())
+                    hmmode.write_text("HM_HMRF_DEVTYPE='RPI-RF-MOD'\n")
+                    self.assertFalse(enabled())
+                    hmmode.write_text("HM_HMRF_DEVTYPE='HB-RF-ETH@192.0.2.1'\n")
+                    self.assertTrue(enabled())
+                    hmmode.unlink()
+                    config.write_text("")
+                    self.assertTrue(enabled())
 
     def test_restarts_again_if_multimacd_has_no_radio_module(self):
         lines, _ = self.run_script(("multimacd", "rfd", "HMIPServer"), eth=1, open_fails=1)

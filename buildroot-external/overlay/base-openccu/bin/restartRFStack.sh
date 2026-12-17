@@ -51,6 +51,8 @@ FLOCK=flock
 # seconds to wait for monit to unmonitor a service and for the devices of
 # multimacd to appear
 TIMEOUT=60
+# seconds between the log lines while waiting for an HB-RF-ETH
+BOARD_LOG=600
 
 REASON=${1:-requested}
 
@@ -109,11 +111,20 @@ board_connected() {
   ! eth_used || [ "$(cat "${ETHDIR}/is_connected" 2>/dev/null)" != "0" ]
 }
 
+# waits without a limit: giving up would leave rfd and HMIPServer stopped for
+# good, as a later restart only restarts running daemons. A board that stays
+# away is reported by the monit check hb_rf_eth-Check ("no connection"), and
+# the wait is logged again every ${BOARD_LOG} seconds
 wait_board() {
+  local i=0
   board_connected && return 0
   log "waiting for the HB-RF-ETH to connect again (${REASON})"
   while ! board_connected; do
     sleep 1
+    i=$((i + 1))
+    if [ $((i % BOARD_LOG)) -eq 0 ]; then
+      log "still waiting for the HB-RF-ETH to connect again after ${i}s (${REASON})"
+    fi
   done
 }
 

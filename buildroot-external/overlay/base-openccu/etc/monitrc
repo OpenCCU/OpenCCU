@@ -500,7 +500,10 @@ check program hb_rf_eth-Session with path "/bin/sh -c '! /bin/grep -qs 1 /sys/cl
       repeat every 5 cycles
     depends on hb_rf_eth-CheckEnabled
 
-check program hb_rf_eth-CheckEnabled with path "/usr/bin/test -e /etc/config/hb_rf_eth"
+# the checks of the HB-RF-ETH are enabled if this system connects it
+# (/etc/config/hb_rf_eth) or uses one connected by the host of a container
+# (its radio module in /var/hm_mode, cf. S47InitRFHardware)
+check program hb_rf_eth-CheckEnabled with path "/bin/sh -c '/usr/bin/test -e /etc/config/hb_rf_eth || /bin/grep -qs DEVTYPE=.HB-RF-ETH@ /var/hm_mode'"
     group homematic
     if status != 0 for 1 cycles then unmonitor
 
