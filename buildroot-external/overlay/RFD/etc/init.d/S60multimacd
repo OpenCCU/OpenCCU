@@ -42,7 +42,7 @@ init() {
       fi
       sleep 1
     done
-    if [[ ${i} -eq ${STEPS} ]]; then
+    if ! head -c0 /dev/eq3loop >/dev/null 2>&1; then
       echo "ERROR: couldn't setup /dev/eq3loop"
       exit 2
     fi

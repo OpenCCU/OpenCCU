@@ -46,10 +46,6 @@ identify_rf_hardware() {
   # kernel module
   HB_RF_ETH_ADDRESS=$(head -1 /etc/config/hb_rf_eth 2>/dev/null | tr -d '[:space:]')
   if [[ -n "${HB_RF_ETH_ADDRESS}" ]]; then
-    # remember that this system connects the HB-RF-ETH itself, so that stop()
-    # only disconnects a connection which was set up here
-    touch /var/run/hb_rf_eth.connected
-
     if [[ ! -e /sys/module/hb_rf_eth/parameters/connect ]]; then
 
       # load the hb_rf_eth kernel module
@@ -68,14 +64,16 @@ identify_rf_hardware() {
       done
     fi
 
-    # try to connect to the HB-RF-ETH
+    # try to connect to the HB-RF-ETH. After a successful connect remember that
+    # this system did it, so that stop() only disconnects a connection which was
+    # set up here
     for try in $(seq 1 30); do
       echo -n "."
 
       if [[ -e /sys/class/hb-rf-eth/hb-rf-eth/connect ]]; then
-        echo -n "${HB_RF_ETH_ADDRESS}" >/sys/class/hb-rf-eth/hb-rf-eth/connect 2>/dev/null && break
+        echo -n "${HB_RF_ETH_ADDRESS}" >/sys/class/hb-rf-eth/hb-rf-eth/connect 2>/dev/null && { touch /var/run/hb_rf_eth.connected; break; }
       else
-        echo -n "${HB_RF_ETH_ADDRESS}" >/sys/module/hb_rf_eth/parameters/connect 2>/dev/null && break
+        echo -n "${HB_RF_ETH_ADDRESS}" >/sys/module/hb_rf_eth/parameters/connect 2>/dev/null && { touch /var/run/hb_rf_eth.connected; break; }
       fi
       sleep 1
     done

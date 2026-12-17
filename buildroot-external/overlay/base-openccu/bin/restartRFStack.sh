@@ -43,6 +43,9 @@ HMMODE=/var/hm_mode
 ETHDIR=/sys/class/hb-rf-eth/hb-rf-eth
 LOCK=/var/run/restartRFStack.lock
 INITLOCK=/var/run/restartRFStack.init.lock
+# set while the HB-RF-ETH was away during a restart of multimacd
+OUTAGE=/var/run/restartRFStack.outage
+WATCHER=""
 # flock of util-linux (BusyBox's applet lacks -o)
 FLOCK=flock
 # seconds to wait for monit to unmonitor a service and for the devices of
@@ -126,16 +129,42 @@ module_open() {
   return 1
 }
 
+stop_watcher() {
+  [ -n "${WATCHER}" ] || return 0
+  kill "${WATCHER}" 2>/dev/null
+  wait "${WATCHER}" 2>/dev/null
+  WATCHER=""
+}
+
+# restart multimacd once and wait for its devices and the radio module. With an
+# HB-RF-ETH, ${OUTAGE} is created if the board was away at any moment meanwhile:
+# that can let the attempt fail although the board is back at its end
+attempt_multimacd() {
+  local rc=0
+  rm -f "${OUTAGE}"
+  if eth_used; then
+    while kill -0 $$ 2>/dev/null; do
+      board_connected || : >"${OUTAGE}"
+      sleep 1
+    done 9>&- &
+    WATCHER=$!
+  fi
+  initd S60multimacd restart
+  { wait_devices && module_open; } || rc=1
+  stop_watcher
+  board_connected || : >"${OUTAGE}"
+  return ${rc}
+}
+
 # restart multimacd until it has its devices and the radio module. Gives up
 # after two attempts with the board connected; an attempt during which the
-# board went away again does not count
+# board went away does not count
 restart_multimacd() {
   local tries=0
   while :; do
     wait_board
-    initd S60multimacd restart
-    wait_devices && module_open && return 0
-    board_connected && tries=$((tries + 1))
+    attempt_multimacd && return 0
+    [ -e "${OUTAGE}" ] || tries=$((tries + 1))
     [ ${tries} -ge 2 ] && return 1
     log "/dev/mmd_bidcos or /dev/mmd_hmip missing after restarting multimacd, retrying"
   done
@@ -183,6 +212,7 @@ without_devices() {
 # shellcheck disable=SC2329,SC2317 # only called from the EXIT trap
 cleanup() {
   local service
+  stop_watcher
   # ended early: never leave the RF stack without the monit watchdog, but do
   # not let monit start rfd and HMIPServer while multimacd lacks its devices
   if [ "${MULTIMACD_RESTARTED}" -eq 1 ] && ! { devices_present && module_open; }; then

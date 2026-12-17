@@ -71,6 +71,9 @@ fi
 script=$(cut -d' ' -f4 "/proc/$PPID/stat")
 case "$(basename "$0") $1" in
   "S60multimacd restart")
+    if [ -f "$ETHDIR/is_connected" ]; then
+      echo "board $(cat "$ETHDIR/is_connected")" >>"$CALLS"
+    fi
     rm -f "$DEVDIR/mmd_bidcos" "$DEVDIR/mmd_hmip"
     n=$(cat "$STATE/mmd_restarts" 2>/dev/null || echo 0)
     n=$((n + 1))
@@ -83,6 +86,12 @@ case "$(basename "$0") $1" in
     if [ "$n" -gt "${OPEN_FAILS:-0}" ] && [ -n "$MMDPID" ]; then
       mkdir -p "$PROCDIR/$MMDPID/fd"
       ln -s /dev/raw-uart "$PROCDIR/$MMDPID/fd/3"
+    fi
+    # a short outage of the board during the first BOARD_FLAPS restarts
+    if [ "$n" -le "${BOARD_FLAPS:-0}" ]; then
+      echo 0 >"$ETHDIR/is_connected"
+      /bin/sleep 1
+      echo 1 >"$ETHDIR/is_connected"
     fi
     if [ -n "$KILL_ON_MMD" ]; then kill -TERM "$script"; fi
     if [ -n "$ORPHAN_ON_MMD" ] && [ ! -e "$STATE/orphan" ]; then
@@ -107,7 +116,7 @@ class RFStackRestartTest(unittest.TestCase):
                    mmd_fails=0,
                    kill_on_stop=False, kill_on_mmd=False, orphan_on_mmd=False,
                    monitor_fails="", returncode=0, eth=None, open_fails=0,
-                   board_back_after=None):
+                   board_back_after=None, board_flaps=0):
         """Run the real script; running lists the daemons with a live pid."""
         with tempfile.TemporaryDirectory(prefix="rf-stack-") as temp:
             root = Path(temp)
@@ -153,6 +162,8 @@ class RFStackRestartTest(unittest.TestCase):
                              ("INITLOCK=/var/run/restartRFStack.init.lock",
                               f"INITLOCK={rundir / 'restartRFStack.init.lock'}"),
                              ("FLOCK=flock", f"FLOCK={FLOCK}"),
+                             ("OUTAGE=/var/run/restartRFStack.outage",
+                              f"OUTAGE={rundir / 'restartRFStack.outage'}"),
                              ("DEVDIR=/dev", f"DEVDIR={devdir}"),
                              # the fake devices are plain files
                              ('[ -c "${DEVDIR}/', '[ -e "${DEVDIR}/'),
@@ -189,6 +200,8 @@ class RFStackRestartTest(unittest.TestCase):
             env["MONITOR_FAILS"] = monitor_fails
             env["PROCDIR"] = str(procdir)
             env["OPEN_FAILS"] = str(open_fails)
+            env["ETHDIR"] = str(ethdir)
+            env["BOARD_FLAPS"] = str(board_flaps)
             env["MMDPID"] = str(os.getpid()) if "multimacd" in running else ""
             if kill_on_mmd:
                 env["KILL_ON_MMD"] = "1"
@@ -221,6 +234,8 @@ class RFStackRestartTest(unittest.TestCase):
         waiting = [i for i, l in enumerate(lines) if "waiting for the HB-RF-ETH" in l]
         self.assertEqual(len(waiting), 1)
         self.assertLess(waiting[0], lines.index("S60multimacd restart"))
+        # the restart only happened once the board was back
+        self.assertEqual([l for l in lines if l.startswith("board ")], ["board 1"])
         self.assertIn("S61rfd start", lines)
 
     def test_restarts_again_if_multimacd_has_no_radio_module(self):
@@ -234,6 +249,12 @@ class RFStackRestartTest(unittest.TestCase):
         self.assertEqual(lines.count("S60multimacd restart"), 2)
         self.assertNotIn("S61rfd start", lines)
         self.assertTrue(any(l.startswith("triggerAlarm") for l in lines))
+
+    def test_an_attempt_with_a_short_outage_does_not_count(self):
+        lines, _ = self.run_script(("multimacd", "rfd", "HMIPServer"), eth=1, open_fails=2,
+                                   board_flaps=2)
+        self.assertEqual(lines.count("S60multimacd restart"), 3)
+        self.assertIn("S61rfd start", lines)
 
     @staticmethod
     def lock_held(lock):

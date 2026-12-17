@@ -105,6 +105,12 @@ class HbRfEthDisconnectTest(unittest.TestCase):
         self.assertEqual(self.connect.read_text(), "-\n")
         self.assertTrue(self.unloaded())
 
+    def test_rejected_connect_leaves_the_connection_to_its_owner(self):
+        self.config.write_text("192.0.2.10\n")
+        self.connect.mkdir(parents=True)  # every write to it fails
+        self.run_s47("connect")
+        self.assertFalse(self.marker.exists())
+
     def test_host_connection_is_kept_with_an_empty_config(self):
         """An empty file enables the monit checks without connecting here."""
         self.config.write_text("")
@@ -159,6 +165,22 @@ class Eq3CharLoopUnloadTest(unittest.TestCase):
 
 class Eq3CharLoopLoadTest(unittest.TestCase):
     """S60multimacd: the module is loaded if the device node cannot be opened."""
+
+    def test_device_which_opens_on_the_last_try_is_accepted(self):
+        with tempfile.TemporaryDirectory(prefix="multimacd-") as temp:
+            root = Path(temp)
+            device = root / "eq3loop"
+            device.write_text("")
+            # with STEPS=3 the fourth open is the one of the last loop pass
+            fakes = FAKES + "n=0\nsed() { :; }\nhead() { n=$((n + 1)); [ $n -ge 4 ]; }\n"
+            init = part(S60.read_text(), "\ninit() {", "\nwaitStartupComplete() {")
+            init = init.replace("-c /dev/eq3loop", f"-e {device}")
+            init = init.replace(">/var/etc/multimacd.conf", f">{root / 'multimacd.conf'}")
+            path = root / "s60.sh"
+            path.write_text(posix_names(f"STEPS=3\n{fakes}\n{init}\ninit\n"))
+            result = subprocess.run([*SHELL, str(path)], capture_output=True, text=True,
+                                    timeout=20, env=dict(os.environ, CALLS=str(root / "calls")))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def init(self, node, works):
         with tempfile.TemporaryDirectory(prefix="multimacd-") as temp:
