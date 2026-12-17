@@ -45,6 +45,9 @@ BASE_MK="buildroot-external/package/openccu-base/openccu-base.mk"
 # a file which every published snapshot changes
 SNAPSHOT_FILE="home-assistant-addon-dev/config.yaml"
 STATE_DIR="${ROOT}/usr/share/apply-base-pr"
+# directory of the kept source archives (--keep) in the directory for
+# temporary files
+CACHE_NAME="apply-base-pr-cache"
 TCLSH=${TCLSH:-tclsh}
 NODE=${NODE:-node}
 
@@ -60,6 +63,7 @@ FORCE=0
 PARTIAL=0
 RESTART=1
 KEEP=0
+PRUNE_CACHE=0
 VERBOSE=0
 PRS=""
 # the generators (webui, tcl) which wait for the confirmation, see generator_code
@@ -203,6 +207,8 @@ Options:
                     (compiled programs, device descriptions) without them
       --no-restart  do not restart the services which use the changed files
   -k, --keep        keep the downloaded source archive for the next run
+      --prune-cache remove the kept source archives of other OpenCCU-Base
+                    versions than the one of this system
       --base <ref>  OpenCCU-Base commit or tag the system was built from
                     (default: read from the system)
       --workdir <dir>
@@ -1276,9 +1282,45 @@ detect_base() {
   esac
 }
 
+# prune_cache <directory>: removes the kept source archives of other
+# OpenCCU-Base versions than BASE_REF (--prune-cache). A dry run only names
+# them: it does not take the lock, so another run may still read them.
+# Only files named like the archives fetch_base keeps are removed, and none
+# behind a symbolic link, which may lead to a directory of someone else.
+prune_cache() {
+  local cache="$1" file name commit
+
+  if [ -L "${cache}" ]; then
+    warn "${cache} is a symbolic link, the kept sources are not removed"
+    return 0
+  fi
+  [ -d "${cache}" ] || return 0
+  for file in "${cache}"/*.tar.gz; do
+    [ -f "${file}" ] || continue
+    [ -L "${file}" ] && continue
+    name=${file##*/}
+    commit=${name%.tar.gz}
+    case "${commit}" in
+      *[!0-9a-f]*) continue ;;
+    esac
+    [ "${#commit}" -eq 40 ] || continue
+    [ "${commit}" = "${BASE_REF}" ] && continue
+    if [ "${DRY_RUN}" -eq 1 ]; then
+      info "Would remove the kept OpenCCU-Base sources ${commit}"
+    elif rm -f "${file}"; then
+      info "Removed the kept OpenCCU-Base sources ${commit}"
+    else
+      warn "cannot remove ${file}"
+    fi
+  done
+}
+
 # fetch_base: downloads the source archive, sets ARCHIVE and ARCHIVE_PREFIX
 fetch_base() {
-  local cache="${WORK_PARENT}/apply-base-pr-cache"
+  local cache="${WORK_PARENT}/${CACHE_NAME}"
+
+  # before the download, which may need the space
+  [ "${PRUNE_CACHE}" -eq 1 ] && prune_cache "${cache}"
 
   ARCHIVE="${WORK}/base.tar.gz"
   case "${BASE_REF}" in
@@ -2174,6 +2216,7 @@ while [ "$#" -gt 0 ]; do
     -f | --force) FORCE=1 ;;
     -p | --partial) PARTIAL=1 ;;
     -k | --keep) KEEP=1 ;;
+    --prune-cache) PRUNE_CACHE=1 ;;
     -v | --verbose) VERBOSE=1 ;;
     --no-restart) RESTART=0 ;;
     --base)
