@@ -123,7 +123,7 @@ wait_board() {
     sleep 1
     i=$((i + 1))
     if [ $((i % BOARD_LOG)) -eq 0 ]; then
-      log "still waiting for the HB-RF-ETH to connect again after ${i}s (${REASON})"
+      log "HB-RF-ETH still not connected after ${i}s, restart of the RF stack waits (${REASON})"
     fi
   done
 }

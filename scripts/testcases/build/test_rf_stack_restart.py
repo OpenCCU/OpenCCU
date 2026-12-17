@@ -259,9 +259,11 @@ class RFStackRestartTest(unittest.TestCase):
         """A board that stays away is waited for without a limit, logged again and again."""
         lines, _ = self.run_script(("multimacd", "rfd", "HMIPServer"), eth=0,
                                    board_back=True, board_back_after="after 6s")
-        still = [l for l in lines if "still waiting for the HB-RF-ETH" in l]
+        still = [l for l in lines if "HB-RF-ETH still not connected" in l]
         self.assertTrue(any("after 3s" in l for l in still), lines)
         self.assertTrue(any("after 6s" in l for l in still), lines)
+        # only one "waiting for the HB-RF-ETH" line (counted by the test above)
+        self.assertEqual(len([l for l in lines if "waiting for the HB-RF-ETH" in l]), 1)
         # no alarm of its own: hb_rf_eth-Check reports the missing connection,
         # and the stack is restarted once the board is back
         self.assertFalse(any(l.startswith("triggerAlarm") for l in lines))
