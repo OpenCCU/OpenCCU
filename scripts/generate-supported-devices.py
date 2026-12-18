@@ -378,6 +378,9 @@ def load_webui(base):
         if (base / WWW / sizes.get('50', '').lstrip('/')).is_file():
             images[dev_type] = (sizes['50'], sizes.get('250', sizes['50']))
         projects[dev_type] = tcl_string(text, 'PROJECT_URL')
+    if not devlist:
+        # an incomplete checkout must not turn into a page without WebUI data
+        sys.exit(f'error: no WebUI device database entries in {base / DEVDESCR}')
     langs = {}
     for lang in ('de', 'en'):
         text = (base / LANG.format(lang)).read_text(encoding='latin-1')
