@@ -51,9 +51,9 @@ jobs:
           sparse-checkout: |
             /src/devicetypes/
             /opt/HMServer/HMIPServer.jar
-            /www/config/devdescr/
-            /www/config/img/devices/
-            /www/webui/js/lang/
+            /src/webui/www_source/config/devdescr/
+            /src/webui/www/config/img/devices/
+            /src/webui/www/webui/js/lang/
 
       - name: Checkout HMDeviceFirmware
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

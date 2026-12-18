@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the list of Homematic (BidCos) and Homematic IP devices supported by OpenCCU.
+"""Generate the list of Homematic (BidCos), Homematic IP and homebrew devices supported by OpenCCU.
 
 The list is derived from the OpenCCU-Base sources that actually decide whether
 a device can be used:
@@ -7,13 +7,17 @@ a device can be used:
   * BidCos-RF:    src/devicetypes/rftypes/*.xml     (rfd device descriptions)
   * BidCos-Wired: src/devicetypes/hs485types/*.xml  (hs485d device descriptions)
   * HmIP/HmIPW:   opt/HMServer/HMIPServer.jar       (devicespecification/*.xml)
-  * WebUI:        www/config/devdescr/DEVDB.tcl and
-                  www/webui/js/lang/{de,en}/translate.lang.deviceDescription.js
+  * WebUI:        src/webui/www_source/config/devdescr/*.tcl (sources of DEVDB.tcl)
+                  and src/webui/www/webui/js/lang/{de,en}/translate.lang.deviceDescription.js
   * Firmware:     an OpenCCU/HMDeviceFirmware checkout (optional)
 
 A device type counts as supported if one of the interface processes knows it.
 The WebUI database is used for the descriptions and device images and to flag
-devices without dedicated WebUI integration. WebUI entries without any
+devices without dedicated WebUI integration. It is read from the WebUI sources
+in src/webui, from which OpenCCU builds its WebUI, and not from the prebuilt
+www tree, which OpenCCU-Base only updates with its releases. Homebrew (HB-*)
+device types get a section of their own, linked to the project page that their
+WebUI entry names in PROJECT_URL. WebUI entries without any
 interface process support are listed separately as not supported. With
 --firmware, the newest device firmware installable on the current OpenCCU
 version is listed for each device type.
@@ -44,17 +48,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE_MK = ROOT / 'buildroot-external/package/openccu-base/openccu-base.mk'
-BASE_RAW = 'https://raw.githubusercontent.com/OpenCCU/OpenCCU-Base/{rev}/www'
+BASE_RAW = 'https://raw.githubusercontent.com/OpenCCU/OpenCCU-Base/{rev}/src/webui/www'
 FW_REPO = 'https://github.com/OpenCCU/HMDeviceFirmware'
 FW_PAGES = 'https://openccu.github.io/HMDeviceFirmware/'
 FW_CHANGELOG = FW_PAGES + 'changelogs/changelog_{stem}.html'
 SHOP_SEARCH = 'https://de.elv.com/search?q={}'
 # Homematic type names; everything else is a partner/OEM designation
 OFFICIAL_TYPES = re.compile(r'^(HM-|HMW-|HmIP|HMIP-|ELV-SH-)')
+# homebrew devices (AskSin++), listed in a section of their own
+HOMEBREW_TYPES = re.compile(r'^HB-')
 JAR = Path('opt/HMServer/HMIPServer.jar')
 JAR_SPECS = 'de/eq3/cbcs/devicedescription/devicespecification/'
-DEVDB = Path('www/config/devdescr/DEVDB.tcl')
-LANG = 'www/webui/js/lang/{}/translate.lang.deviceDescription.js'
+DEVDESCR = Path('src/webui/www_source/config/devdescr')
+WWW = Path('src/webui/www')
+LANG = 'src/webui/www/webui/js/lang/{}/translate.lang.deviceDescription.js'
 
 # Interface process internals: generic fallback types, virtual devices,
 # groups, the central/radio adapters themselves and development boards.
@@ -149,13 +156,13 @@ PROTO_ORDER = ['HmIP-RF', 'HmIP-Wired', 'BidCos-RF', 'BidCos-Wired']
 
 TEXT = {
     'de': {
-        'title': 'OpenCCU unterstützte HomeMatic / Homematic IP Geräte',
+        'title': 'OpenCCU unterstützte HomeMatic / Homematic IP / Homebrew Geräte',
         'other': '[English version]({other})',
         'intro': (
-            'Alle {count} Homematic (BidCos-RF, BidCos-Wired) und Homematic IP (HmIP-RF, '
-            'HmIP-Wired) Gerätetypen, die von OpenCCU {occu} unterstützt werden – als Hilfe vor '
-            'dem Kauf neuer Geräte. Die Bereiche lassen sich auf- und zuklappen; Erläuterungen '
-            'stehen in den [Hinweisen](#hinweise) am Ende der Seite.'),
+            'Alle {count} Homematic (BidCos-RF, BidCos-Wired), Homematic IP (HmIP-RF, '
+            'HmIP-Wired) und Homebrew-Gerätetypen (AskSin++), die von OpenCCU {occu} unterstützt '
+            'werden – als Hilfe vor dem Kauf neuer Geräte. Die Bereiche lassen sich auf- und '
+            'zuklappen; Erläuterungen stehen in den [Hinweisen](#hinweise) am Ende der Seite.'),
         'toc': 'Bereiche',
         'basis_top': ('OpenCCU {occu} · {base} (Gerätebeschreibungen von `rfd`/`hs485d`, '
                       'WebUI-Gerätedatenbank) · `HMIPServer.jar` {hmip}{fw} · Stand {date}'),
@@ -182,6 +189,14 @@ TEXT = {
             'Möhlenhoff, Warmup) oder ältere ELV-Wetterstationen, die keine Homematic-'
             'Typenbezeichnung tragen, sondern unter ihrer Hersteller- bzw. Artikelbezeichnung '
             'geführt werden.',
+            'Homebrew-Geräte sind Selbstbaugeräte der Homematic-Community, keine Produkte von eQ-3; '
+            'für sie gibt es keinen Hersteller-Support. Sie funken wie Homematic über BidCos-RF und '
+            'benötigen daher ein BidCos-fähiges Funkmodul. Ihre Typbezeichnung verlinkt auf die '
+            'Projektseite mit Bauanleitung und Firmware, soweit eine öffentliche Projektseite '
+            'bekannt ist.',
+            'Die Bilder der Homebrew-Geräte stammen überwiegend von [Icons8](https://icons8.com) '
+            'und von [popcic](https://www.flaticon.com/authors/popcic/others?author_id=6817) über '
+            '[Flaticon](https://www.flaticon.com).',
             'Geräte unter „Eingeschränkte Unterstützung“ werden zwar vom Schnittstellenprozess '
             'erkannt, haben aber keine eigene Integration in die WebUI (kein Gerätebild, keine '
             'Gerätebeschreibung). Sie lassen sich anlernen, die Bedienung in der WebUI kann '
@@ -195,7 +210,8 @@ TEXT = {
             '`BidCos-RF`: Gerätebeschreibungen des `rfd` (`src/devicetypes/rftypes/*.xml`)',
             '`BidCos-Wired`: Gerätebeschreibungen des `hs485d` (`src/devicetypes/hs485types/*.xml`)',
             '`HmIP-RF`/`HmIP-Wired`: Gerätespezifikationen im `HMIPServer.jar` (`{jar}`)',
-            'Beschreibungen und Bilder: WebUI-Gerätedatenbank (`DEVDB.tcl`) und WebUI-Übersetzungen',
+            'Beschreibungen, Bilder und (bei Homebrew-Geräten) Projektseiten: WebUI-Gerätedatenbank '
+            '(`src/webui/www_source/config/devdescr/*.tcl`) und WebUI-Übersetzungen',
         ],
         'basis': 'Datenbasis',
         'regen': 'Neu erzeugen mit',
@@ -214,18 +230,25 @@ TEXT = {
             'BidCos-RF': 'Homematic (BidCos-RF)',
             'BidCos-Wired': 'Homematic Wired (BidCos-Wired, RS485)',
         },
+        'hb_h': 'Homebrew-Geräte (Selbstbau, AskSin++)',
+        'hb_intro': (
+            'Selbstbaugeräte der Homematic-Community auf Basis von '
+            '[AskSin++](https://github.com/pa-pa/AskSinPP), die über BidCos-RF funken. OpenCCU '
+            'unterstützt sie ohne zusätzliches Addon (früher '
+            '[JP-HB-Devices-Addon](https://github.com/jp112sdl/JP-HB-Devices-addon)). Die '
+            'Typbezeichnung verlinkt auf die Projektseite mit Bauanleitung und Firmware.'),
         'oem_h': 'Partner- und OEM-Geräte (ohne Homematic-Typenbezeichnung)',
         'limited_h': 'Eingeschränkte Unterstützung (ohne WebUI-Integration)',
         'unsupported_h': 'Nicht unterstützt (nur WebUI-Eintrag vorhanden)',
     },
     'en': {
-        'title': 'OpenCCU supported HomeMatic / Homematic IP devices',
+        'title': 'OpenCCU supported HomeMatic / Homematic IP / homebrew devices',
         'other': '[Deutsche Version]({other})',
         'intro': (
-            'All {count} Homematic (BidCos-RF, BidCos-Wired) and Homematic IP (HmIP-RF, '
-            'HmIP-Wired) device types supported by OpenCCU {occu} – to check devices before '
-            'buying them. Each section can be expanded and collapsed; explanations are in the '
-            '[notes](#notes) at the end of the page.'),
+            'All {count} Homematic (BidCos-RF, BidCos-Wired), Homematic IP (HmIP-RF, '
+            'HmIP-Wired) and homebrew (AskSin++) device types supported by OpenCCU {occu} – to '
+            'check devices before buying them. Each section can be expanded and collapsed; '
+            'explanations are in the [notes](#notes) at the end of the page.'),
         'toc': 'Sections',
         'basis_top': ('OpenCCU {occu} · {base} (`rfd`/`hs485d` device descriptions, WebUI '
                       'device database) · `HMIPServer.jar` {hmip}{fw} · as of {date}'),
@@ -251,6 +274,14 @@ TEXT = {
             'Partner and OEM devices are devices of other manufacturers (e.g. Roto, Schüco, DORMA, '
             'Möhlenhoff, Warmup) or older ELV weather stations that carry no Homematic type name '
             'but are listed under their manufacturer or article designation.',
+            'Homebrew devices are do-it-yourself devices of the Homematic community, not products '
+            'of eQ-3; there is no manufacturer support for them. Like Homematic, they use BidCos-RF '
+            'and therefore require a BidCos capable radio module. Their type name links to the '
+            'project page with build instructions and firmware, where a public project page is '
+            'known.',
+            'The images of the homebrew devices are mostly by [Icons8](https://icons8.com) and by '
+            '[popcic](https://www.flaticon.com/authors/popcic/others?author_id=6817) from '
+            '[Flaticon](https://www.flaticon.com).',
             'Devices under "Limited support" are known to the interface process but have no '
             'dedicated WebUI integration (no device image, no device description). They can be '
             'paired, but their handling in the WebUI may be limited.',
@@ -263,7 +294,8 @@ TEXT = {
             '`BidCos-RF`: `rfd` device descriptions (`src/devicetypes/rftypes/*.xml`)',
             '`BidCos-Wired`: `hs485d` device descriptions (`src/devicetypes/hs485types/*.xml`)',
             '`HmIP-RF`/`HmIP-Wired`: device specifications in `HMIPServer.jar` (`{jar}`)',
-            'Descriptions and images: WebUI device database (`DEVDB.tcl`) and WebUI translations',
+            'Descriptions, images and (for homebrew devices) project pages: WebUI device database '
+            '(`src/webui/www_source/config/devdescr/*.tcl`) and WebUI translations',
         ],
         'basis': 'Data basis',
         'regen': 'Regenerate with',
@@ -282,33 +314,18 @@ TEXT = {
             'BidCos-RF': 'Homematic (BidCos-RF)',
             'BidCos-Wired': 'Homematic Wired (BidCos-Wired, RS485)',
         },
+        'hb_h': 'Homebrew devices (DIY, AskSin++)',
+        'hb_intro': (
+            'Do-it-yourself devices of the Homematic community based on '
+            '[AskSin++](https://github.com/pa-pa/AskSinPP), using BidCos-RF. OpenCCU supports them '
+            'without an additional addon (formerly the '
+            '[JP-HB-Devices addon](https://github.com/jp112sdl/JP-HB-Devices-addon)). The type '
+            'name links to the project page with build instructions and firmware.'),
         'oem_h': 'Partner and OEM devices (no Homematic type name)',
         'limited_h': 'Limited support (no WebUI integration)',
         'unsupported_h': 'Not supported (WebUI entry only)',
     },
 }
-
-
-def tcl_list(text):
-    """Split a Tcl list into its elements (braces only, no escapes needed)."""
-    items, i = [], 0
-    while i < len(text):
-        if text[i].isspace():
-            i += 1
-        elif text[i] == '{':
-            depth, j = 1, i + 1
-            while depth:
-                depth += {'{': 1, '}': -1}.get(text[j], 0)
-                j += 1
-            items.append(text[i + 1:j - 1])
-            i = j
-        else:
-            j = i
-            while j < len(text) and not text[j].isspace():
-                j += 1
-            items.append(text[i:j])
-            i = j
-    return items
 
 
 def clean(text):
@@ -341,16 +358,26 @@ def load_hmip(base):
     return types, version
 
 
+def tcl_string(text, name):
+    """The value of a "set <name> "..."" line of a WebUI device database entry."""
+    match = re.search(r'^set\s+%s\s+"([^"]*)"' % name, text, re.M)
+    return match.group(1) if match else None
+
+
 def load_webui(base):
-    src = (base / DEVDB).read_text(encoding='latin-1')
-    devlist = tcl_list(re.search(r'^set DEV_LIST \{(.*)\}$', src, re.M).group(1))
-    descr = tcl_list(re.search(r'^array set DEV_DESCRIPTION \{(.*)\}$', src, re.M).group(1))
-    paths = tcl_list(re.search(r'^array set DEV_PATHS +\{(.*)\}$', src, re.M).group(1))
-    images = {}
-    for dev_type, value in zip(paths[::2], paths[1::2]):
-        sizes = dict(tcl_list(item)[:2] for item in tcl_list(value))
-        if (base / 'www' / sizes.get('50', '').lstrip('/')).is_file():
+    """The WebUI device database, read from the sources of its DEVDB.tcl."""
+    devlist, descr, images, projects = [], {}, {}, {}
+    for path in sorted((base / DEVDESCR).glob('*.tcl')):
+        text = path.read_text(encoding='latin-1')
+        dev_type = tcl_string(text, 'TYPE')
+        if not dev_type:
+            continue
+        devlist.append(dev_type)
+        descr[dev_type] = tcl_string(text, 'DESCRIPTION') or dev_type
+        sizes = dict(re.findall(r'^lappend\s+PATHLIST\s+\[list\s+(\d+)\s+"([^"]+)"\]', text, re.M))
+        if (base / WWW / sizes.get('50', '').lstrip('/')).is_file():
             images[dev_type] = (sizes['50'], sizes.get('250', sizes['50']))
+        projects[dev_type] = tcl_string(text, 'PROJECT_URL')
     langs = {}
     for lang in ('de', 'en'):
         text = (base / LANG.format(lang)).read_text(encoding='latin-1')
@@ -358,7 +385,7 @@ def load_webui(base):
             key: clean(urllib.parse.unquote(re.sub(r'<br\s*/?>', ' ', value), encoding='latin-1'))
             for key, value in re.findall(r'^\s*"([^"]+)"\s*:\s*"(.*)",?\s*$', text, re.M)
         }
-    return devlist, dict(zip(descr[::2], descr[1::2])), langs, images
+    return devlist, descr, langs, images, projects
 
 
 def version_key(version):
@@ -424,7 +451,7 @@ def collect(base, firmware):
     rf = load_bidcos(base, 'rftypes')
     wired = load_bidcos(base, 'hs485types')
     hmip, version = load_hmip(base)
-    devlist, devdescr, langs, images = load_webui(base)
+    devlist, devdescr, langs, images, projects = load_webui(base)
     webui = {t.lower(): t for t in devlist}
 
     def webui_type(dev_type):
@@ -469,6 +496,11 @@ def collect(base, firmware):
         device['aka'] = sorted(variants.get(device.get('key'), []))
         device['img'] = images.get(webui_type(device.get('key', device['type'])))
         device['fw'] = firmware.get(fw_key(device.get('key', device['type'])))
+        if HOMEBREW_TYPES.match(device['type']):
+            project = projects.get(webui_type(device['type']))
+            if project is None:
+                print(f"warning: no PROJECT_URL in the WebUI entry of {device['type']}", file=sys.stderr)
+            device['project'] = project or None
 
     known = {d['type'].lower() for d in devices} | {k.lower() for k in list(rf) + list(wired) + list(hmip)}
     unsupported = []
@@ -510,7 +542,10 @@ def table(rows, t, lang, base_rev, proto=True, firmware=True):
             thumb, large = d['img']
             img = f'<a href="{raw}{large}"><img src="{raw}{thumb}" width="50" alt="{html.escape(d["type"])}"></a>'
         name = f"`{esc(d['type'])}`"
-        if OFFICIAL_TYPES.match(d['type']):
+        if 'project' in d:
+            if d['project']:
+                name = f"[{name}]({d['project']})"
+        elif OFFICIAL_TYPES.match(d['type']):
             name = f"[{name}]({SHOP_SEARCH.format(urllib.parse.quote(d['type']))})"
         cells = [img, name, esc(desc)] + ([d['proto']] if proto else [])
         if firmware:
@@ -521,14 +556,16 @@ def table(rows, t, lang, base_rev, proto=True, firmware=True):
 
 
 SECTION_IDS = {'HmIP-RF': 'hmip-rf', 'HmIP-Wired': 'hmip-wired', 'BidCos-RF': 'bidcos-rf',
-               'BidCos-Wired': 'bidcos-wired', 'oem': 'partner-oem', 'limited': 'limited',
+               'BidCos-Wired': 'bidcos-wired', 'homebrew': 'homebrew', 'oem': 'partner-oem',
+               'limited': 'limited',
                'unsupported': 'unsupported'}
 
 
-def section(title, rows, t, opened, anchor, **kwargs):
+def section(title, rows, t, opened, anchor, intro=None, **kwargs):
     attr = ' open' if opened else ''
     return ([f'<a name="{anchor}"></a>', '',
              f"<details{attr}><summary><b>{title}</b> – {len(rows)} {t['count']}</summary>", '']
+            + ([intro, ''] if intro else [])
             + table(rows, t, **kwargs) + ['', '</details>', ''])
 
 
@@ -541,13 +578,17 @@ PAGES = {'de': ('Unterstützte-Geräte', 'supported-devices.de.md'),
 def render(lang, devices, unsupported, base_rev, version, fw_rev, occu_version, wiki):
     t = TEXT[lang]
     has_fw = fw_rev is not None
-    official = [d for d in devices if d['webui'] and OFFICIAL_TYPES.match(d['type'])]
-    partner = [d for d in devices if d['webui'] and not OFFICIAL_TYPES.match(d['type'])]
-    limited = [d for d in devices if not d['webui']]
+    homebrew = [d for d in devices if HOMEBREW_TYPES.match(d['type'])]
+    others = [d for d in devices if not HOMEBREW_TYPES.match(d['type'])]
+    official = [d for d in others if d['webui'] and OFFICIAL_TYPES.match(d['type'])]
+    partner = [d for d in others if d['webui'] and not OFFICIAL_TYPES.match(d['type'])]
+    limited = [d for d in others if not d['webui']]
     args = {'lang': lang, 'base_rev': base_rev, 'firmware': has_fw}
     sections = [(proto, t['sec'][proto], [d for d in official if d['proto'] == proto], True,
                  dict(args, proto=False)) for proto in PROTO_ORDER]
-    sections += [('oem', t['oem_h'], partner, False, args),
+    sections += [('homebrew', t['hb_h'], homebrew, True,
+                  dict(args, proto=False, firmware=False, intro=t['hb_intro'])),
+                 ('oem', t['oem_h'], partner, False, args),
                  ('limited', t['limited_h'], limited, False, args),
                  ('unsupported', t['unsupported_h'], unsupported, False, dict(args, firmware=False))]
 
