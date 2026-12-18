@@ -919,6 +919,70 @@ on_exit()
   fi
 }
 
+# user files on the bootfs that a firmware update overwriting the bootfs keeps:
+# the files in BOOTFS_PRESERVE are always restored, the ones in
+# BOOTFS_PRESERVE_UNSHIPPED only if the new bootfs brings no such file itself
+# (the images of e.g. the ODROID boards and the Tinker Board 2 ship their own
+# bootEnv.txt with the defaults of the new release, which are kept then)
+BOOTFS_MNT=/bootfs
+BOOTFS_BACKUP_DIR=/tmp
+BOOTFS_PRESERVE="extraconfig.txt"
+BOOTFS_PRESERVE_UNSHIPPED="bootEnv.txt"
+BOOTFS_BACKUPS=""
+
+# copy the user files of the mounted bootfs to BOOTFS_BACKUP_DIR and remember
+# the ones saved in BOOTFS_BACKUPS
+backup_bootfs_files()
+{
+  local file
+  BOOTFS_BACKUPS=""
+  for file in ${BOOTFS_PRESERVE} ${BOOTFS_PRESERVE_UNSHIPPED}; do
+    if [[ ! -f "${BOOTFS_MNT}/${file}" ]]; then
+      echo "INFO: no ${file} found on bootfs, nothing to preserve<br/>"
+      continue
+    fi
+    echo -ne "Backing up ${file}... "
+    if cp "${BOOTFS_MNT}/${file}" "${BOOTFS_BACKUP_DIR}/${file}.bak"; then
+      echo "OK<br/>"
+      BOOTFS_BACKUPS="${BOOTFS_BACKUPS} ${file}"
+    else
+      echo "WARNING: backup of ${file} failed, file will not be preserved<br/>"
+    fi
+  done
+}
+
+# copy the files saved by backup_bootfs_files to the new bootfs, which is
+# mounted read-only and left mounted read-only
+restore_bootfs_files()
+{
+  local file backup
+  for file in ${BOOTFS_BACKUPS}; do
+    backup="${BOOTFS_BACKUP_DIR}/${file}.bak"
+    [[ -f "${backup}" ]] || continue
+    case " ${BOOTFS_PRESERVE_UNSHIPPED} " in
+      *" ${file} "*)
+        if [[ -e "${BOOTFS_MNT}/${file}" ]]; then
+          echo "INFO: new bootfs ships its own ${file}, previous one not restored<br/>"
+          rm -f "${backup}"
+          continue
+        fi
+        ;;
+    esac
+    echo -ne "Restoring ${file}... "
+    if mount -o remount,rw "${BOOTFS_MNT}" && \
+       cp "${backup}" "${BOOTFS_MNT}/${file}" && \
+       chmod 0644 "${BOOTFS_MNT}/${file}" && \
+       mount -o remount,ro "${BOOTFS_MNT}"; then
+      echo "OK<br/>"
+      rm -f "${backup}"
+    else
+      echo "WARNING: restore of ${file} failed, backup remains at ${backup} for manual recovery<br/>"
+      mount -o remount,ro "${BOOTFS_MNT}" 2>/dev/null || true
+    fi
+  done
+  BOOTFS_BACKUPS=""
+}
+
 ######
 # function that is called with the filename containing
 # the firmware update either archived or unarchived.
@@ -1665,19 +1729,8 @@ fwinstall()
         exit 1
       fi
 
-      # backup extraconfig.txt before overwriting bootfs
-      EXTRACONFIG_BACKUP=""
-      if [[ -f "/bootfs/extraconfig.txt" ]]; then
-        echo -ne "Backing up extraconfig.txt... "
-        if cp /bootfs/extraconfig.txt /tmp/extraconfig.txt.bak; then
-          echo "OK<br/>"
-          EXTRACONFIG_BACKUP=/tmp/extraconfig.txt.bak
-        else
-          echo "WARNING: backup of extraconfig.txt failed, file will not be preserved<br/>"
-        fi
-      else
-        echo "INFO: no extraconfig.txt found on bootfs, nothing to preserve<br/>"
-      fi
+      # backup the user files on the bootfs before overwriting it
+      backup_bootfs_files
 
       # unmount /bootfs and flash the image using dd
       echo -ne "flashing.."
@@ -1703,20 +1756,8 @@ fwinstall()
         exit 1
       fi
 
-      # restore extraconfig.txt after bootfs overwrite
-      if [[ -n "${EXTRACONFIG_BACKUP}" ]] && [[ -f "${EXTRACONFIG_BACKUP}" ]]; then
-        echo -ne "Restoring extraconfig.txt... "
-        if mount -o remount,rw /bootfs && \
-           cp "${EXTRACONFIG_BACKUP}" /bootfs/extraconfig.txt && \
-           chmod 0644 /bootfs/extraconfig.txt && \
-           mount -o remount,ro /bootfs; then
-          echo "OK<br/>"
-          rm -f "${EXTRACONFIG_BACKUP}"
-        else
-          echo "WARNING: restore of extraconfig.txt failed, backup remains at ${EXTRACONFIG_BACKUP} for manual recovery<br/>"
-          mount -o remount,ro /bootfs 2>/dev/null || true
-        fi
-      fi
+      # restore the user files after the bootfs overwrite
+      restore_bootfs_files
 
       echo "OK<br/>"
 
@@ -1824,19 +1865,8 @@ fwinstall()
         exit 1
       fi
 
-      # backup extraconfig.txt before overwriting bootfs
-      EXTRACONFIG_BACKUP=""
-      if [[ -f "/bootfs/extraconfig.txt" ]]; then
-        echo -ne "Backing up extraconfig.txt... "
-        if cp /bootfs/extraconfig.txt /tmp/extraconfig.txt.bak; then
-          echo "OK<br/>"
-          EXTRACONFIG_BACKUP=/tmp/extraconfig.txt.bak
-        else
-          echo "WARNING: backup of extraconfig.txt failed, file will not be preserved<br/>"
-        fi
-      else
-        echo "INFO: no extraconfig.txt found on bootfs, nothing to preserve<br/>"
-      fi
+      # backup the user files on the bootfs before overwriting it
+      backup_bootfs_files
 
       # unmount /bootfs and flash the image using dd
       echo -ne "flashing bootfs.."
@@ -1862,20 +1892,8 @@ fwinstall()
         exit 1
       fi
 
-      # restore extraconfig.txt after bootfs overwrite
-      if [[ -n "${EXTRACONFIG_BACKUP}" ]] && [[ -f "${EXTRACONFIG_BACKUP}" ]]; then
-        echo -ne "Restoring extraconfig.txt... "
-        if mount -o remount,rw /bootfs && \
-           cp "${EXTRACONFIG_BACKUP}" /bootfs/extraconfig.txt && \
-           chmod 0644 /bootfs/extraconfig.txt && \
-           mount -o remount,ro /bootfs; then
-          echo "OK<br/>"
-          rm -f "${EXTRACONFIG_BACKUP}"
-        else
-          echo "WARNING: restore of extraconfig.txt failed, backup remains at ${EXTRACONFIG_BACKUP} for manual recovery<br/>"
-          mount -o remount,ro /bootfs 2>/dev/null || true
-        fi
-      fi
+      # restore the user files after the bootfs overwrite
+      restore_bootfs_files
 
       echo -ne "OK, "
 
