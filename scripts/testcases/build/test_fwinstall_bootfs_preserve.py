@@ -59,6 +59,9 @@ class FwinstallBootfsPreserveTest(unittest.TestCase):
         for name, content in new.items():
             (new_dir / name).write_text(content)
         cmd = ('. "$0"\n'
+               # BusyBox ash may run its own mount applet before the PATH,
+               # so call the fake by its path from a function
+               f'mount() {{ "{self.bin / "mount"}" "$@"; }}\n'
                'BOOTFS_MNT="$1"; BOOTFS_BACKUP_DIR="$2"\n'
                'backup_bootfs_files\n'
                # the new image replaces the whole bootfs
