@@ -48,13 +48,20 @@ fi
   done
 ) || exit $?
 
-# the JP-HB-Devices addon is part of the firmware: installing it would
-# patch the WebUI a second time (see /etc/init.d/S55InitAddons)
-if [[ -f ${UPDATEDIR}/rc.d/jp-hb-devices-addon ]] &&
-   [[ -f /firmware/rftypes/hb-uni-sen-cap-moist.xml ]] &&
-   [[ ! -L /firmware/rftypes/hb-uni-sen-cap-moist.xml ]]; then
-  rm -rf "${UPDATEDIR}"
-  exit 107
+# an addon whose functions are part of the firmware (/etc/retired_addons) is
+# not installed: it would patch the WebUI a second time (see
+# /etc/init.d/S55InitAddons)
+if [[ -r /etc/retired_addons ]]; then
+  while read -r name marker _; do
+    case "${name}" in
+      ''|'#'*) continue ;;
+    esac
+    if [[ -f "${UPDATEDIR}/rc.d/${name}" ]] &&
+       [[ -f "${marker}" ]] && [[ ! -L "${marker}" ]]; then
+      rm -rf "${UPDATEDIR}"
+      exit 107
+    fi
+  done </etc/retired_addons
 fi
 
 # perform addon install by executing the 'update_script' script
