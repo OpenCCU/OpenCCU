@@ -4,31 +4,56 @@
 # startup script to start/stop third-party addons
 #
 
-# The device descriptions, WebUI pages and patches of the JP-HB-Devices
-# addon are part of OpenCCU. Its rc.d script would patch the WebUI files a
-# second time when the addon is updated, revert or delete them when it is
-# uninstalled and link its own device descriptions into /firmware/rftypes.
-# Therefore the addon is unregistered before the addons are initialized.
-# Device descriptions in its customized_firmware folder are kept there.
+# Addons whose functions are part of the firmware (/etc/retired_addons, e.g.
+# the JP-HB-Devices addon or the print view of the addon "Programmedrucken")
+# are removed before the addons are initialized: their rc.d scripts would
+# patch the WebUI files a second time, revert or delete them when the addon
+# is uninstalled or link their own device descriptions into /firmware.
+# Restoring rootfs files is not needed: after a firmware update the rootfs is
+# unpatched and this runs before the addons are started.
 retireIntegratedAddons() {
-  local name=jp-hb-devices-addon
-  local dir=/usr/local/addons/${name}
+  local name marker keep paths path found keepdir keepfiles
 
-  # only if the firmware brings the HB device descriptions itself
-  [[ -f /firmware/rftypes/hb-uni-sen-cap-moist.xml ]] || return 0
-  [[ -L /firmware/rftypes/hb-uni-sen-cap-moist.xml ]] && return 0
-  [[ -e /usr/local/etc/config/rc.d/${name} ]] || [[ -d ${dir} ]] || return 0
+  [[ -r /etc/retired_addons ]] || return 0
 
-  rm -f "/usr/local/etc/config/rc.d/${name}"
-  rm -f "/usr/local/etc/config/addons/www/${name}"
-  rm -rf "${dir}-new"
-  if [[ -n "$(find "${dir}/customized_firmware" -type f -iname '*.xml' 2>/dev/null)" ]]; then
-    find "${dir}" -mindepth 1 -maxdepth 1 ! -name customized_firmware -exec rm -rf {} +
-  else
-    rm -rf "${dir}"
-  fi
-  echo -n "${name} removed (part of the firmware), "
-  logger -t openccu -p user.warn "${name} removed: its devices are supported by the firmware itself"
+  while read -r name marker keep paths; do
+    # comments and empty lines
+    case "${name}" in
+      ''|'#'*) continue ;;
+    esac
+
+    # only if the firmware brings the functions of the addon itself
+    [[ -f "${marker}" ]] || continue
+    [[ -L "${marker}" ]] && continue
+
+    # only if the addon is (partly) installed
+    found=
+    for path in ${paths}; do
+      if [[ -e "${path}" ]] || [[ -L "${path}" ]]; then
+        found=1
+      fi
+    done
+    [[ -n "${found}" ]] || continue
+
+    # keep: <subfolder>:<pattern>, "-" for none
+    keepdir=
+    keepfiles=
+    if [[ "${keep}" != "-" ]]; then
+      keepdir=${keep%%:*}
+      keepfiles=${keep#*:}
+    fi
+
+    for path in ${paths}; do
+      if [[ -n "${keepdir}" ]] && [[ -d "${path}" ]] && [[ ! -L "${path}" ]] &&
+         [[ -n "$(find "${path}/${keepdir}" -type f -iname "${keepfiles}" 2>/dev/null)" ]]; then
+        find "${path}" -mindepth 1 -maxdepth 1 ! -name "${keepdir}" -exec rm -rf {} +
+      else
+        rm -rf "${path}"
+      fi
+    done
+    echo -n "${name} removed (part of the firmware), "
+    logger -t openccu -p user.warn "${name} removed: its functions are part of the firmware"
+  done </etc/retired_addons
 }
 
 start() {
