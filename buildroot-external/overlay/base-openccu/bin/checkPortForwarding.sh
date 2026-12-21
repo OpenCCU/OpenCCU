@@ -88,25 +88,39 @@ checkCCU() {
 }
 
 # isCGNAT <ipv4>
-# Returns 0 if the given IPv4 address lies within the shared address space
-# 100.64.0.0/10 (RFC 6598) used for carrier-grade NAT (CGNAT), 1 otherwise.
+# Returns 0 if the given IPv4 address lies within an address range that is
+# only used between a customer router and a carrier-grade NAT (CGNAT) of the
+# provider, 1 otherwise:
+#  - 100.64.0.0/10: shared address space for CGNAT (RFC 6598)
+#  - 192.0.0.0/29:  B4/AFTR addresses of a DS-Lite connection (RFC 6333)
 isCGNAT() {
   # only accept a complete dotted quad (e.g. not "100" or "100.64")
   expr "${1}" : '[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}$' >/dev/null || return 1
   _o1=${1%%.*}
   _rest=${1#*.}
   _o2=${_rest%%.*}
-  [[ "${_o1}" -eq 100 ]] && [[ "${_o2}" -ge 64 ]] && [[ "${_o2}" -le 127 ]]
+  _rest=${_rest#*.}
+  _o3=${_rest%%.*}
+  _o4=${_rest#*.}
+  if [[ "${_o1}" -eq 100 ]] && [[ "${_o2}" -ge 64 ]] && [[ "${_o2}" -le 127 ]]; then
+    return 0
+  fi
+  [[ "${_o1}" -eq 192 ]] && [[ "${_o2}" -eq 0 ]] && [[ "${_o3}" -eq 0 ]] && [[ "${_o4}" -le 7 ]]
 }
 
 # behindCGNAT <public ipv4>
 # Returns 0 if this CCU is (most likely) connected to the internet via a
-# carrier-grade NAT. In that case a port forwarding in the local router can
-# not make the CCU reachable from the internet and the detected public IPv4
-# belongs to a NAT gateway of the provider, so scanning it is pointless (and
-# means scanning a third party system). Detection is done by
-#  a) the detected public IPv4 itself being in 100.64.0.0/10, or
-#  b) one of the first network hops lying in 100.64.0.0/10.
+# carrier-grade NAT (CGNAT), including the AFTR of a DS-Lite connection. In
+# that case a port forwarding in the local router can not make the CCU
+# reachable from the internet and the detected public IPv4 belongs to a NAT
+# gateway of the provider, so scanning it is pointless (and means scanning a
+# third party system). Detection is done by
+#  a) the detected public IPv4 itself being a CGNAT address (see isCGNAT), or
+#  b) one of the first network hops towards it being a CGNAT address.
+# With a public IPv4 of its own the router answers the traceroute itself, so
+# no provider hops are visible then. The detection is heuristic: if the
+# provider uses other (e.g. RFC 1918) addresses or the hops do not answer,
+# no CGNAT is detected and the scan runs as before.
 behindCGNAT() {
   if isCGNAT "${1}"; then
     progress "check 3/3: detected public IPv4 ${1} is a CGNAT address"
@@ -336,15 +350,16 @@ if [[ ! -e "${OVERRIDE_FILE}" ]]; then
   done
 
   if [[ -z "${PUBLIC_IP4}" ]]; then
-    # could not determine the public IPv4 address (e.g. an IPv6-only / DS-Lite
+    # could not determine the public IPv4 address (e.g. an IPv6-only
     # connection or all lookup services being unreachable). This is explicitly
     # NOT an all-clear, so we log it to avoid a false sense of security.
     log notice "could not determine public IPv4 address - external port scan skipped"
     progress "check 3/3: skipped (public IPv4 could not be determined)"
   elif behindCGNAT "${PUBLIC_IP4}"; then
-    # connection via carrier-grade NAT (e.g. many mobile/LTE/5G, fiber or
-    # cable providers): a router port forwarding can not expose the CCU on
-    # the shared public IPv4, so the external scan is skipped.
+    # connection via carrier-grade NAT (e.g. DS-Lite on many cable and fiber
+    # connections, satellite or mobile/LTE/5G providers): a router port
+    # forwarding can not expose the CCU on the shared public IPv4, so the
+    # external scan is skipped.
     log notice "carrier-grade NAT (CGNAT) detected - external port scan skipped"
     progress "check 3/3: skipped (CGNAT connection detected)"
   elif [[ ! -x /usr/bin/nmap ]]; then
