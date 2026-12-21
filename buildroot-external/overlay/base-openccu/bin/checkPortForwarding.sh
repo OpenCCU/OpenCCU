@@ -113,9 +113,9 @@ behindCGNAT() {
     return 0
   fi
 
-  if [[ -x /usr/bin/traceroute ]] || [[ -x /bin/traceroute ]]; then
+  if [[ -x /usr/bin/traceroute ]]; then
     progress "check 3/3: checking first network hops for CGNAT addresses"
-    for _hop in $(traceroute -n -m 4 -q 1 -w 2 "${1}" 2>/dev/null | /usr/bin/awk '$1 ~ /^[0-9]+$/ { print $2 }'); do
+    for _hop in $(/usr/bin/traceroute -n -m 4 -q 1 -w 2 "${1}" 2>/dev/null | /usr/bin/awk '$1 ~ /^[0-9]+$/ { print $2 }'); do
       if isCGNAT "${_hop}"; then
         progress "check 3/3: CGNAT hop ${_hop} detected"
         return 0
