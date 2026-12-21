@@ -741,7 +741,7 @@ info "Using ${VMTYPE} as target virtual machine type"
 # check the optional number of virtio-net queues (multiqueue support)
 NET_QUEUES=${NET_QUEUES-}
 if [[ -n "${NET_QUEUES}" ]]; then
-  if ! [[ "${NET_QUEUES}" =~ ^(0|[1-9][0-9]*)$ ]] || [[ ${NET_QUEUES} -gt 64 ]]; then
+  if ! [[ "${NET_QUEUES}" =~ ^([0-9]|[1-5][0-9]|6[0-4])$ ]]; then
     die "Invalid NET_QUEUES value '${NET_QUEUES}', it must be a number between 0 and 64."
   fi
   if [[ "${VMTYPE}" == "CT" ]]; then
