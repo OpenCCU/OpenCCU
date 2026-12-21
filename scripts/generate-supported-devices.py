@@ -235,8 +235,9 @@ TEXT = {
             'Selbstbaugeräte der Homematic-Community auf Basis von '
             '[AskSin++](https://github.com/pa-pa/AskSinPP), die über BidCos-RF funken. OpenCCU '
             'unterstützt sie ohne zusätzliches Addon (früher '
-            '[JP-HB-Devices-Addon](https://github.com/jp112sdl/JP-HB-Devices-addon)). Die '
-            'Typbezeichnung verlinkt auf die Projektseite mit Bauanleitung und Firmware.'),
+            '[JP-HB-Devices-Addon](https://github.com/jp112sdl/JP-HB-Devices-addon) bzw. '
+            '[HB-TM-Devices-AddOn](https://github.com/TomMajor/SmartHome/tree/master/HB-TM-Devices-AddOn)). '
+            'Die Typbezeichnung verlinkt auf die Projektseite mit Bauanleitung und Firmware.'),
         'oem_h': 'Partner- und OEM-Geräte (ohne Homematic-Typenbezeichnung)',
         'limited_h': 'Eingeschränkte Unterstützung (ohne WebUI-Integration)',
         'unsupported_h': 'Nicht unterstützt (nur WebUI-Eintrag vorhanden)',
@@ -319,8 +320,9 @@ TEXT = {
             'Do-it-yourself devices of the Homematic community based on '
             '[AskSin++](https://github.com/pa-pa/AskSinPP), using BidCos-RF. OpenCCU supports them '
             'without an additional addon (formerly the '
-            '[JP-HB-Devices addon](https://github.com/jp112sdl/JP-HB-Devices-addon)). The type '
-            'name links to the project page with build instructions and firmware.'),
+            '[JP-HB-Devices addon](https://github.com/jp112sdl/JP-HB-Devices-addon) or the '
+            '[HB-TM-Devices-AddOn](https://github.com/TomMajor/SmartHome/tree/master/HB-TM-Devices-AddOn)). '
+            'The type name links to the project page with build instructions and firmware.'),
         'oem_h': 'Partner and OEM devices (no Homematic type name)',
         'limited_h': 'Limited support (no WebUI integration)',
         'unsupported_h': 'Not supported (WebUI entry only)',
