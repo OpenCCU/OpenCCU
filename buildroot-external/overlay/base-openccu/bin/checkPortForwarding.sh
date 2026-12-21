@@ -121,17 +121,21 @@ isCGNAT() {
 # no provider hops are visible then. The detection is heuristic: if the
 # provider uses other (e.g. RFC 1918) addresses or the hops do not answer,
 # no CGNAT is detected and the scan runs as before.
+# On detection CGNAT_REASON names the address that matched.
 behindCGNAT() {
+  CGNAT_REASON=""
   if isCGNAT "${1}"; then
+    CGNAT_REASON="public IPv4 ${1}"
     progress "check 3/3: detected public IPv4 ${1} is a CGNAT address"
     return 0
   fi
 
   if [[ -x /usr/bin/traceroute ]]; then
     progress "check 3/3: checking first network hops for CGNAT addresses"
-    for _hop in $(/usr/bin/traceroute -n -m 4 -q 1 -w 2 "${1}" 2>/dev/null | /usr/bin/awk '$1 ~ /^[0-9]+$/ { print $2 }'); do
-      if isCGNAT "${_hop}"; then
-        progress "check 3/3: CGNAT hop ${_hop} detected"
+    for _hop in $(/usr/bin/traceroute -n -m 4 -q 1 -w 2 "${1}" 2>/dev/null | /usr/bin/awk '$1 ~ /^[0-9]+$/ { print $1 ":" $2 }'); do
+      if isCGNAT "${_hop#*:}"; then
+        CGNAT_REASON="hop ${_hop%%:*}: ${_hop#*:}"
+        progress "check 3/3: CGNAT hop ${_hop#*:} detected"
         return 0
       fi
     done
@@ -360,7 +364,7 @@ if [[ ! -e "${OVERRIDE_FILE}" ]]; then
     # connections, satellite or mobile/LTE/5G providers): a router port
     # forwarding can not expose the CCU on the shared public IPv4, so the
     # external scan is skipped.
-    log notice "carrier-grade NAT (CGNAT) detected - external port scan skipped"
+    log notice "carrier-grade NAT (CGNAT) detected (${CGNAT_REASON}) - external port scan skipped"
     progress "check 3/3: skipped (CGNAT connection detected)"
   elif [[ ! -x /usr/bin/nmap ]]; then
     log notice "nmap not available - external port scan skipped"
