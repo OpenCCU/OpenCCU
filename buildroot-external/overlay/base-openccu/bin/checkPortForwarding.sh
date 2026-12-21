@@ -26,7 +26,10 @@
 #     firewall is actually restricting access to local source networks when
 #     it is supposed to (i.e. it catches a silently failed prevention), and
 #  3) a best-effort external port scan of the public IPv4 address which tries
-#     to identify a router port forwarding that links back to this CCU.
+#     to identify a router port forwarding that links back to this CCU. The
+#     scan is skipped if the connection uses a carrier-grade NAT (CGNAT, incl.
+#     DS-Lite), since the public IPv4 then belongs to the provider's NAT
+#     gateway and a router port forwarding can not expose the CCU on it.
 #
 # Note on detection limits: a host can not reliably observe its own external
 # attack surface from behind the NAT/firewall (a self-scan of the device's
