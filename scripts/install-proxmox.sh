@@ -17,6 +17,11 @@
 # location can be chosen by setting TMPDIR, e.g.:
 # wget -qO - https://openccu.de/install-proxmox.sh | TMPDIR=/path/on/disk bash -
 #
+# For VMs the virtio network interface is set up with multiqueue support
+# using one queue per vCPU. The number of queues can be set by NET_QUEUES
+# (0-64, a value of 0 or 1 disables multiqueue support), e.g.:
+# wget -qO - https://openccu.de/install-proxmox.sh | NET_QUEUES=4 bash -
+#
 
 # Setup script environment
 set -o errexit  #Exit immediately if a pipeline returns a non-zero status
@@ -29,7 +34,7 @@ trap die ERR
 trap cleanup EXIT
 
 # Set default variables
-VERSION="3.23"
+VERSION="3.24"
 LOGFILE="/var/log/openccu-install-proxmox.log"
 LINE=
 WORK_DIR=
@@ -289,6 +294,32 @@ cleanup_vmid() {
         pct destroy "${VMID}" >>${LOGFILE} 2>&1
       fi
     fi
+  fi
+}
+vm_cpus() {
+  # maximum number of vCPUs (sockets * cores) of VM ${1}, using the Proxmox
+  # defaults (1) for unset values
+  local cpus
+  cpus=$(qm config "${1}" 2>>${LOGFILE} | awk '/^cores:/ {c=$2} /^sockets:/ {s=$2} END {print (c ? c : 1) * (s ? s : 1)}' || true)
+  [[ "${cpus}" =~ ^[1-9][0-9]*$ ]] || cpus=1
+  echo "${cpus}"
+}
+setup_net0() {
+  # build the net0 settings (NET0) of VM ${1}. To enable virtio-net multiqueue
+  # support one queue per vCPU is used (or NET_QUEUES if set), which Linux
+  # guests make use of automatically. 0 or 1 queues disable multiqueue.
+  local cpus queues
+  cpus=$(vm_cpus "${1}")
+  queues=${NET_QUEUES:-${cpus}}
+  NET0="virtio,bridge=vmbr0,firewall=1"
+  if [[ ${queues} -gt 1 ]]; then
+    if [[ ${queues} -gt ${cpus} ]]; then
+      warn "Using ${queues} network queues for ${cpus} vCPUs. More queues than vCPUs do not improve network performance."
+    fi
+    NET0+=",queues=${queues}"
+    info "Using ${queues} virtio-net queues (multiqueue) on net0."
+  else
+    info "Using a single virtio-net queue on net0."
   fi
 }
 ensure_vmid_free() {
@@ -706,6 +737,17 @@ VMTYPE=$(whiptail --title "Virtual machine type selection" \
                     3>&1 1>&2 2>&3) || exit
 
 info "Using ${VMTYPE} as target virtual machine type"
+
+# check the optional number of virtio-net queues (multiqueue support)
+NET_QUEUES=${NET_QUEUES-}
+if [[ -n "${NET_QUEUES}" ]]; then
+  if ! [[ "${NET_QUEUES}" =~ ^(0|[1-9][0-9]*)$ ]] || [[ ${NET_QUEUES} -gt 64 ]]; then
+    die "Invalid NET_QUEUES value '${NET_QUEUES}', it must be a number between 0 and 64."
+  fi
+  if [[ "${VMTYPE}" == "CT" ]]; then
+    info "NET_QUEUES only applies to VMs and is ignored for a CT."
+  fi
+fi
 
 if [[ "${VMTYPE}" == "CT" ]]; then
 
@@ -1130,13 +1172,14 @@ if [[ "${VMTYPE}" == "VM" ]]; then
     DISK_ID="${STORAGE}:${VMID}/vm-${VMID}-disk-1.qcow2"
 
     # Change settings of VM
+    setup_net0 "${VMID}"
     info "Modifying VM setting..."
     qm set "${VMID}" \
       --acpi 1 \
       --agent 1,fstrim_cloned_disks=1,type=virtio \
       --hotplug network,disk,usb \
       --description "[![OpenCCU](https://raw.githubusercontent.com/OpenCCU/OpenCCU/master/release/logo.png 'OpenCCU')](https://openccu.de)" \
-      --net0 virtio,bridge=vmbr0,firewall=1 \
+      --net0 "${NET0}" \
       --onboot 1 \
       --tablet 1 \
       --ostype l26 \
@@ -1158,6 +1201,7 @@ if [[ "${VMTYPE}" == "VM" ]]; then
     fi
 
     # Change settings of VM
+    setup_net0 "${VMID}"
     info "Modifying VM setting..."
     qm set "${VMID}" \
       --acpi 1 \
@@ -1166,7 +1210,7 @@ if [[ "${VMTYPE}" == "VM" ]]; then
       --agent 1,fstrim_cloned_disks=1,type=virtio \
       --hotplug network,disk,usb,cpu,memory \
       --description "[![OpenCCU](https://raw.githubusercontent.com/OpenCCU/OpenCCU/master/release/logo.png 'OpenCCU')](https://openccu.de)" \
-      --net0 virtio,bridge=vmbr0,firewall=1 \
+      --net0 "${NET0}" \
       --onboot 1 \
       --tablet 0 \
       --watchdog model=i6300esb,action=reset \
