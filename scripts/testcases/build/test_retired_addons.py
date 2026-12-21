@@ -30,6 +30,8 @@ logger() { echo "logger $*" >>"$CALLS"; }
 
 JP = "jp-hb-devices-addon"
 PRINT = "programmedrucken"
+TM = "hb-tm-devices-addon"
+TM_JP = "hb-tm-jp-addon-reduced"
 
 
 def part(source, begin, end):
@@ -53,7 +55,7 @@ class RetiredAddonsListTest(unittest.TestCase):
 
     def test_entries(self):
         found = entries()
-        self.assertEqual(set(found), {JP, PRINT})
+        self.assertEqual(set(found), {JP, PRINT, TM, TM_JP})
         for name, (marker, keep, paths) in found.items():
             self.assertTrue(marker.startswith("/"), name)
             self.assertTrue(keep == "-" or re.fullmatch(r"[^/:]+:[^/:]+", keep), name)
@@ -65,6 +67,13 @@ class RetiredAddonsListTest(unittest.TestCase):
     def test_print_view_marker(self):
         """The print view of OpenCCU-Base#484 marks the addon hm-print."""
         self.assertEqual(entries()[PRINT][0], "/www/webui/js/common/print.js")
+
+    def test_tm_addon_markers(self):
+        """The addons of TomMajor are marked by a device description they also link."""
+        self.assertEqual(entries()[TM][0], "/firmware/rftypes/hb-uni-sensor1.xml")
+        self.assertEqual(entries()[TM_JP][0], "/firmware/rftypes/hb-dis-ep-42bw_e_v1_0.xml")
+        # the script helper of the ePaper display is used by scripts of the user
+        self.assertNotIn("/usr/local/addons/epaper42.tcl", entries()[TM_JP][2])
 
 
 class RetiredAddonsTest(unittest.TestCase):
@@ -99,6 +108,24 @@ class RetiredAddonsTest(unittest.TestCase):
         www.symlink_to(self.path("/usr/local/addons/" + JP + "/www"))
         if customized:
             self.create("/usr/local/addons/" + JP + "/customized_firmware/HB-OWN.XML")
+
+    def install_tm(self, customized=False):
+        self.create("/usr/local/etc/config/rc.d/" + TM)
+        self.create("/usr/local/addons/" + TM + "/firmware/rftypes/hb-uni-sensor1.xml")
+        self.create("/usr/local/addons/" + TM + "/customized_firmware/readme.txt")
+        www = self.path("/usr/local/etc/config/addons/www/" + TM)
+        www.parent.mkdir(parents=True, exist_ok=True)
+        www.symlink_to(self.path("/usr/local/addons/" + TM))
+        if customized:
+            self.create("/usr/local/addons/" + TM + "/customized_firmware/hb-uni-sensor2.xml")
+
+    def install_tm_jp(self):
+        self.create("/usr/local/etc/config/rc.d/" + TM_JP)
+        self.create("/usr/local/addons/" + TM_JP + "/patchworker")
+        self.create("/usr/local/addons/epaper42.tcl")
+        www = self.path("/usr/local/etc/config/addons/www/" + TM_JP)
+        www.parent.mkdir(parents=True, exist_ok=True)
+        www.symlink_to(self.path("/usr/local/addons/" + TM_JP))
 
     def install_print(self):
         self.create("/usr/local/etc/config/rc.d/" + PRINT)
@@ -172,6 +199,41 @@ class RetiredAddonsTest(unittest.TestCase):
         self.assertTrue(self.path("/usr/local/addons/" + JP + "/customized_firmware/HB-OWN.XML").exists())
         self.assertFalse(self.path("/usr/local/etc/config/rc.d/" + JP).exists())
 
+    def test_tm_addon_is_removed(self):
+        self.firmware(TM)
+        self.install_tm()
+        self.assertEqual(self.retire(), TM + " removed (part of the firmware), ")
+        self.assertFalse(os.path.lexists(self.path("/usr/local/etc/config/addons/www/" + TM)))
+        self.assertFalse(self.path("/usr/local/addons/" + TM).exists())
+        self.assertFalse(self.path("/usr/local/etc/config/rc.d/" + TM).exists())
+
+    def test_tm_addon_keeps_customized_device_descriptions(self):
+        self.firmware(TM)
+        self.install_tm(customized=True)
+        self.retire()
+        self.assertEqual(sorted(p.name for p in self.path("/usr/local/addons/" + TM).iterdir()),
+                         ["customized_firmware"])
+        self.assertTrue(self.path("/usr/local/addons/" + TM + "/customized_firmware/hb-uni-sensor2.xml").exists())
+        self.assertFalse(self.path("/usr/local/etc/config/rc.d/" + TM).exists())
+
+    def test_tm_addon_is_kept_with_its_own_device_description(self):
+        """On a firmware without the device, the addon links the marker itself."""
+        self.install_tm()
+        marker = self.path(entries()[TM][0])
+        marker.parent.mkdir(parents=True)
+        marker.symlink_to(self.path("/usr/local/addons/" + TM + "/firmware/rftypes/hb-uni-sensor1.xml"))
+        self.assertEqual(self.retire(), "")
+        self.assertTrue(self.path("/usr/local/etc/config/rc.d/" + TM).exists())
+
+    def test_tm_jp_addon_is_removed_but_keeps_the_script_helper(self):
+        self.firmware(TM_JP)
+        self.install_tm_jp()
+        self.assertEqual(self.retire(), TM_JP + " removed (part of the firmware), ")
+        self.assertFalse(os.path.lexists(self.path("/usr/local/etc/config/addons/www/" + TM_JP)))
+        self.assertFalse(self.path("/usr/local/addons/" + TM_JP).exists())
+        self.assertFalse(self.path("/usr/local/etc/config/rc.d/" + TM_JP).exists())
+        self.assertTrue(self.path("/usr/local/addons/epaper42.tcl").exists())
+
     def test_both_addons_are_removed(self):
         self.firmware(JP)
         self.firmware(PRINT)
@@ -199,8 +261,12 @@ class RetiredAddonsTest(unittest.TestCase):
     def test_install_is_refused(self):
         self.firmware(PRINT)
         self.firmware(JP)
+        self.firmware(TM)
+        self.firmware(TM_JP)
         self.assertEqual(self.install(PRINT), 107)
         self.assertEqual(self.install(JP), 107)
+        self.assertEqual(self.install(TM), 107)
+        self.assertEqual(self.install(TM_JP), 107)
 
     def test_install_without_the_firmware_functions(self):
         self.assertEqual(self.install(PRINT), 0)

@@ -14,6 +14,8 @@
 #   descriptions of the user), "-" for none
 # - paths to remove: absolute paths of the files and folders of the addon
 #
-# rc.d name          firmware marker                            keep                       paths to remove
-jp-hb-devices-addon  /firmware/rftypes/hb-uni-sen-cap-moist.xml customized_firmware:*.xml  /usr/local/etc/config/rc.d/jp-hb-devices-addon /usr/local/etc/config/addons/www/jp-hb-devices-addon /usr/local/addons/jp-hb-devices-addon-new /usr/local/addons/jp-hb-devices-addon
-programmedrucken     /www/webui/js/common/print.js              -                          /usr/local/etc/config/rc.d/programmedrucken /usr/local/etc/config/addons/www/print /usr/local/etc/config/addons/print
+# rc.d name             firmware marker                              keep                       paths to remove
+jp-hb-devices-addon     /firmware/rftypes/hb-uni-sen-cap-moist.xml   customized_firmware:*.xml  /usr/local/etc/config/rc.d/jp-hb-devices-addon /usr/local/etc/config/addons/www/jp-hb-devices-addon /usr/local/addons/jp-hb-devices-addon-new /usr/local/addons/jp-hb-devices-addon
+programmedrucken        /www/webui/js/common/print.js                -                          /usr/local/etc/config/rc.d/programmedrucken /usr/local/etc/config/addons/www/print /usr/local/etc/config/addons/print
+hb-tm-devices-addon     /firmware/rftypes/hb-uni-sensor1.xml         customized_firmware:*.xml  /usr/local/etc/config/rc.d/hb-tm-devices-addon /usr/local/etc/config/addons/www/hb-tm-devices-addon /usr/local/addons/hb-tm-devices-addon
+hb-tm-jp-addon-reduced  /firmware/rftypes/hb-dis-ep-42bw_e_v1_0.xml  -                          /usr/local/etc/config/rc.d/hb-tm-jp-addon-reduced /usr/local/etc/config/addons/www/hb-tm-jp-addon-reduced /usr/local/addons/hb-tm-jp-addon-reduced
