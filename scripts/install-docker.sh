@@ -107,7 +107,7 @@ check_sudo() {
 
 pkg_installed() {
   PKG=${1}
-  if dpkg -s "${PKG}" 2>/dev/null | grep -Eq "^Status:.*installed.*"; then
+  if grep -Eq "^Status:.*installed.*" < <(dpkg -s "${PKG}" 2>/dev/null); then
     return 0
   else
     return 1

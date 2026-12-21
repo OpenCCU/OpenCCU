@@ -13,8 +13,16 @@ setenv recoveryfs_initrd "recoveryfs-initrd"
 setenv usbstoragequirks "174c:55aa:u,2109:0715:u,152d:0578:u,152d:0579:u,152d:1561:u,174c:0829:u,14b0:0206:u,174c:225c:u,7825:a2a4:u,152d:0562:u,125f:a88a:u,152d:a583:u,152d:a578:u,152d:0583:u,0bda:9201:u,0634:5605:u,174c:235c:u,174c:1156:u"
 
 # output where we are booting from
-itest.b ${devnum} == 0 && echo "U-boot loaded from SD"
-itest.b ${devnum} == 1 && echo "U-boot loaded from eMMC"
+if test "${devtype}" = "mmc"; then
+  itest.b ${devnum} == 0 && echo "Booting from SD"
+  itest.b ${devnum} == 1 && echo "Booting from eMMC"
+elif test "${devtype}" = "nvme"; then
+  echo "Booting from NVMe"
+elif test "${devtype}" = "usb"; then
+  echo "Booting from USB"
+else
+  echo "Booting from ${devtype} ${devnum}"
+fi
 
 # import environment from /boot/bootEnv.txt
 if test -e ${devtype} ${devnum}:${bootfs} bootEnv.txt; then
@@ -48,8 +56,11 @@ setenv fdt_org ${fdt_addr}
 fdt addr ${fdt_org}
 fdt get value bootargs /chosen bootargs
 
-# set bootargs
-setenv bootargs "dwc_otg.lpm_enable=0 sdhci_bcm2708.enable_llm=0 console=${console} root=${rootfs_str} ro rootfstype=ext4 fsck.repair=yes rootwait rootdelay=5 consoleblank=120 logo.nologo quiet loglevel=${loglevel} init_on_alloc=1 init_on_free=1 slab_nomerge iomem=relaxed net.ifnames=0 usb-storage.quirks=${usbstoragequirks} ${extraargs} ${bootargs}"
+# set bootargs; cgroup_enable=memory comes after the firmware's own
+# ${bootargs} so that the memory cgroup controller is enabled even when
+# the firmware passes cgroup_disable=memory. ${extraargs} comes last so
+# that a user can still turn it off with extraargs=cgroup_disable=memory
+setenv bootargs "dwc_otg.lpm_enable=0 sdhci_bcm2708.enable_llm=0 console=${console} root=${rootfs_str} ro rootfstype=ext4 fsck.repair=yes rootwait rootdelay=5 consoleblank=120 logo.nologo quiet loglevel=${loglevel} init_on_alloc=1 init_on_free=1 slab_nomerge iomem=relaxed net.ifnames=0 usb-storage.quirks=${usbstoragequirks} ${bootargs} cgroup_enable=memory ${extraargs}"
 
 # load kernel
 load ${devtype} ${devnum}:${kernelfs} ${kernel_addr_r} ${kernel_img}

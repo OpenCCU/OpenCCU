@@ -133,6 +133,49 @@ class OpenCCUBaseInstallTest(unittest.TestCase):
             self.assertEqual((target / "bin/payload").read_text(),
                              "selected runtime file\n")
 
+    def test_main_system_records_the_openccu_base_revision(self):
+        cmake = shutil.which("cmake")
+        self.assertIsNotNone(cmake, "CMake is required to test Buildroot installation")
+        revision = next(line.split("=", 1)[1].strip()
+                        for line in PACKAGE.read_text().splitlines()
+                        if line.startswith("OPENCCU_BASE_VERSION ="))
+        for main_system in (True, False):
+            with self.subTest(main_system=main_system), tempfile.TemporaryDirectory(
+                    prefix="openccu-base-revision-") as tmp:
+                root = Path(tmp)
+                source = root / "openccu-base"
+                source.mkdir()
+                (source / "CMakeLists.txt").write_text(
+                    "cmake_minimum_required(VERSION 3.20)\n"
+                    "project(package_install NONE)\n"
+                    "install(FILES payload DESTINATION bin COMPONENT runtime)\n")
+                (source / "payload").write_text("selected runtime file\n")
+                build = source / "buildroot-build"
+                subprocess.run([cmake, "-S", str(source), "-B", str(build)],
+                               check=True, capture_output=True, text=True, timeout=30)
+                target = root / "target"
+                makefile = root / "Makefile"
+                makefile.write_text(
+                    f"OPENCCU_BASE_BUILDDIR := {build}\n"
+                    f"BR2_CMAKE := {cmake}\n"
+                    f"TARGET_DIR := {target}\n"
+                    "TARGET_MAKE_ENV :=\n"
+                    "INSTALL := install\n"
+                    f"BR2_PACKAGE_OPENCCU_BASE_SYSTEM_INTEGRATION := {'y' if main_system else ''}\n"
+                    "cmake-package =\n"
+                    f"include {PACKAGE}\n"
+                    ".PHONY: install\n"
+                    "install:\n"
+                    "\t$(OPENCCU_BASE_INSTALL_TARGET_CMDS)\n")
+                subprocess.run(["make", "-f", str(makefile), "install"], cwd=root,
+                               check=True, capture_output=True, text=True, timeout=30)
+                recorded = target / "etc/openccu-base-version"
+                if main_system:
+                    # scripts/apply-base-pr.sh downloads the sources by this name
+                    self.assertEqual(recorded.read_text(), f"{revision}\n")
+                else:
+                    self.assertFalse(recorded.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

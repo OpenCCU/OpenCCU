@@ -67,7 +67,7 @@ cleanup() {
 
 pkg_installed() {
   PKG=${1}
-  if dpkg -s "${PKG}" 2>/dev/null | grep -Eq "^Status:.*installed.*"; then
+  if grep -Eq "^Status:.*installed.*" < <(dpkg -s "${PKG}" 2>/dev/null); then
     return 0
   else
     return 1
@@ -92,7 +92,7 @@ uninstall() {
      command -v armbian-install >/dev/null; then
     # arm based Armbian system
     info "Identified ${PLATFORM}-based Armbian host system..."
-    HEADER_PKGS="$(dpkg --get-selections | grep 'linux-image-' | grep -m1 '\sinstall' | sed -e 's/linux-image-\([a-z0-9-]\+\).*/linux-headers-\1/')"
+    HEADER_PKGS="$(dpkg --get-selections | grep 'linux-image-' | grep '\sinstall' | sed -n -e '1{s/linux-image-\([a-z0-9-]\+\).*/linux-headers-\1/;p}')"
   elif [[ "${PLATFORM}" =~ aarch64|arm ]] &&
        grep -q Raspberry /proc/cpuinfo; then
     # arm based RaspberryPiOS system
@@ -476,7 +476,7 @@ if [[ "${PLATFORM}" =~ aarch64|arm ]] &&
    command -v armbian-install >/dev/null; then
   # arm based Armbian system
   info "Identified ${PLATFORM}-based Armbian host system..."
-  HEADER_PKGS="$(dpkg --get-selections | grep 'linux-image-' | grep -m1 '\sinstall' | sed -e 's/linux-image-\([a-z0-9-]\+\).*/linux-headers-\1/')"
+  HEADER_PKGS="$(dpkg --get-selections | grep 'linux-image-' | grep '\sinstall' | sed -n -e '1{s/linux-image-\([a-z0-9-]\+\).*/linux-headers-\1/;p}')"
 elif [[ "${PLATFORM}" =~ aarch64|arm ]] &&
      grep -q Raspberry /proc/cpuinfo; then
   # arm based RaspberryPiOS system

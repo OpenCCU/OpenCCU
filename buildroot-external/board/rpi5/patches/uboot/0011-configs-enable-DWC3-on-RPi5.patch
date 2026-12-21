@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Torsten Duwe <duwe@suse.de>
+Date: Fri, 25 Sep 2026 12:56:33 +0200
+Subject: [PATCH] configs: enable DWC3 on RPi5
+
+The RP1 chip contains 2 DWC3 blocks. Now that we can access the RP1,
+enable the drivers. No further patches or glue code required.
+
+Signed-off-by: Torsten Duwe <duwe@suse.de>
+Reviewed-by: Simon Glass <sjg@chromium.org>
+Tested-by: Simon Glass <sjg@chromium.org>  # rpi5
+Upstream: https://patchwork.ozlabs.org/project/uboot/patch/20260925105633.90F6C68D05@verein.lst.de/
+---
+ configs/rpi_arm64_defconfig | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/configs/rpi_arm64_defconfig b/configs/rpi_arm64_defconfig
+index 67b5311d4a..7067020fc7 100644
+--- a/configs/rpi_arm64_defconfig
++++ b/configs/rpi_arm64_defconfig
+@@ -62,8 +62,10 @@ CONFIG_SYSINFO=y
+ CONFIG_SYSINFO_SMBIOS=y
+ CONFIG_USB=y
+ CONFIG_USB_XHCI_HCD=y
++CONFIG_USB_XHCI_DWC3=y
+ CONFIG_USB_XHCI_PCI=y
+ CONFIG_USB_DWC2=y
++CONFIG_USB_DWC3=y
+ CONFIG_USB_KEYBOARD=y
+ CONFIG_USB_HOST_ETHER=y
+ CONFIG_USB_ETHER_LAN78XX=y

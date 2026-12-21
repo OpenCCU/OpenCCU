@@ -25,7 +25,7 @@ if [ -L "${TARGET_DIR}/run" ]; then
   fi
 elif [ -d "${TARGET_DIR}/run" ]; then
   cp -a "${TARGET_DIR}/run/." "${TARGET_DIR}/var/run/"
-  rm -r "${TARGET_DIR}/run"
+  rm -r "${TARGET_DIR:?}/run"
   ln -s var/run "${TARGET_DIR}/run"
 elif [ -e "${TARGET_DIR}/run" ]; then
   echo "Cannot replace /run: not a directory" >&2
@@ -50,6 +50,20 @@ if [ "${RECOVERY_POST_BUILD:-no}" != yes ]; then
   rm -f "${TARGET_DIR}/etc/init.d/S50crond"
 fi
 rm -f "${TARGET_DIR}/etc/init.d/S35iptables"
+
+# remove the init scripts of optional packages the configuration does not
+# select: the overlays ship one for every daemon a product may build
+for initscript_pkg in \
+  S40bluetoothd:BR2_PACKAGE_BLUEZ5_UTILS \
+  S49xinetd:BR2_PACKAGE_XINETD \
+  S50ser2net:BR2_PACKAGE_SER2NET \
+  S51nut:BR2_PACKAGE_NUT \
+  S59snmpd:BR2_PACKAGE_NETSNMP_SERVER \
+  S60openvpn:BR2_PACKAGE_OPENVPN; do
+  if ! grep -q "^${initscript_pkg#*:}=y$" "${BR2_CONFIG}"; then
+    rm -f "${TARGET_DIR}/etc/init.d/${initscript_pkg%%:*}"
+  fi
+done
 
 # Only the main system exposes VERSION under /boot.
 if [ "${RECOVERY_POST_BUILD:-no}" != yes ]; then

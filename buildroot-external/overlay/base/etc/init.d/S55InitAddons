@@ -4,6 +4,58 @@
 # startup script to start/stop third-party addons
 #
 
+# Addons whose functions are part of the firmware (/etc/retired_addons, e.g.
+# the JP-HB-Devices addon or the print view of the addon "Programmedrucken")
+# are removed before the addons are initialized: their rc.d scripts would
+# patch the WebUI files a second time, revert or delete them when the addon
+# is uninstalled or link their own device descriptions into /firmware.
+# Restoring rootfs files is not needed: after a firmware update the rootfs is
+# unpatched and this runs before the addons are started.
+retireIntegratedAddons() {
+  local name marker keep paths path found keepdir keepfiles
+
+  [[ -r /etc/retired_addons ]] || return 0
+
+  while read -r name marker keep paths; do
+    # comments and empty lines
+    case "${name}" in
+      ''|'#'*) continue ;;
+    esac
+
+    # only if the firmware brings the functions of the addon itself
+    [[ -f "${marker}" ]] || continue
+    [[ -L "${marker}" ]] && continue
+
+    # only if the addon is (partly) installed
+    found=
+    for path in ${paths}; do
+      if [[ -e "${path}" ]] || [[ -L "${path}" ]]; then
+        found=1
+      fi
+    done
+    [[ -n "${found}" ]] || continue
+
+    # keep: <subfolder>:<pattern>, "-" for none
+    keepdir=
+    keepfiles=
+    if [[ "${keep}" != "-" ]]; then
+      keepdir=${keep%%:*}
+      keepfiles=${keep#*:}
+    fi
+
+    for path in ${paths}; do
+      if [[ -n "${keepdir}" ]] && [[ -d "${path}" ]] && [[ ! -L "${path}" ]] &&
+         [[ -n "$(find "${path}/${keepdir}" -type f -iname "${keepfiles}" 2>/dev/null)" ]]; then
+        find "${path}" -mindepth 1 -maxdepth 1 ! -name "${keepdir}" -exec rm -rf {} +
+      else
+        rm -rf "${path}"
+      fi
+    done
+    echo -n "${name} removed (part of the firmware), "
+    logger -t openccu -p user.warn "${name} removed: its functions are part of the firmware"
+  done </etc/retired_addons
+}
+
 start() {
   [[ -r /var/hm_mode ]] && . /var/hm_mode
 
@@ -13,6 +65,8 @@ start() {
   echo -n "Initializing Third-Party Addons: "
 
   if [[ ! -e /etc/config/safemode ]]; then
+
+    retireIntegratedAddons
 
     # adjust the oom score (which is inherited by run-parts)
     # to ensure that others are killed first in case of low memory situations

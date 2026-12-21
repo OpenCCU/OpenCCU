@@ -13,7 +13,7 @@ Signed-off-by: Stefan Agner <stefan@agner.ch>
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/drivers/usb/host/xhci-brcm.c b/drivers/usb/host/xhci-brcm.c
-index 595839fac3c..63e7e5b1a25 100644
+index 595839fac3..63e7e5b1a2 100644
 --- a/drivers/usb/host/xhci-brcm.c
 +++ b/drivers/usb/host/xhci-brcm.c
 @@ -81,7 +81,7 @@ static int xhci_brcm_deregister(struct udevice *dev)

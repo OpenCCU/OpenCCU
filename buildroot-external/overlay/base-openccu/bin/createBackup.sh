@@ -62,6 +62,17 @@ if [[ -d "${TMPDIR}" ]]; then
   # make sure ReGaHSS saves its current settings
   echo 'load tclrega.so; rega system.Save()' | tclsh >/dev/null 2>&1
 
+  # a .nobackup in /usr/local itself or in a folder of the settings or the
+  # add-ons would leave them out of the backup (--exclude-tag below) and
+  # make it useless, e.g. created by a CustomStoragePath of /usr/local
+  # (cf. https://github.com/OpenCCU/OpenCCU/issues/4868), so it is removed
+  for dir in /usr/local /usr/local/etc /usr/local/etc/config /usr/local/addons; do
+    if [[ -e "${dir}/.nobackup" ]]; then
+      rm -f "${dir}/.nobackup"
+      /usr/bin/logger -t createBackup -p user.warn "removed ${dir}/.nobackup, it would leave ${dir} out of the backup"
+    fi
+  done
+
   # create a tar.gz of /usr/local
   set +e # disable abort on error
   /bin/tar -C / --owner=root --group=root --exclude=usr/local/tmp --exclude="usr/local/.*" --exclude=usr/local/lost+found --exclude="${BACKUPDIR}" --exclude=usr/local/eQ-3-Backup --exclude-tag=.nobackup --one-file-system --ignore-failed-read --warning=no-file-changed -czf "${TMPDIR}/usr_local.tar.gz" usr/local 2>/dev/null
@@ -88,11 +99,28 @@ if [[ -d "${TMPDIR}" ]]; then
   # create sha256 checksum of all files
   (cd "${TMPDIR}" && /usr/bin/sha256sum ./* >signature.sha256)
 
-  # create sbk file
-  /bin/tar -C "${TMPDIR}" --owner=root --group=root -cf "${BACKUPDIR}/${BACKUPFILE}" usr_local.tar.gz signature signature.sha256 key_index firmware_version 2>/dev/null
+  # create sbk file. A file system that updates the time stamps of a file
+  # some time after it was written (e.g. a CIFS share) makes tar report
+  # "file changed as we read it" (exit code 1) although the files are
+  # complete, so only exit code 2 is an error here; the content is checked
+  # below (cf. https://github.com/OpenCCU/OpenCCU/issues/4919)
+  sync
+  set +e # disable abort on error
+  /bin/tar -C "${TMPDIR}" --owner=root --group=root --warning=no-file-changed -cf "${BACKUPDIR}/${BACKUPFILE}" usr_local.tar.gz signature signature.sha256 key_index firmware_version 2>/dev/null
+  if [[ $? -eq 2 ]]; then
+    exit 2
+  fi
+  set -e # re-enable abort on error
 
   # test if the final tar created is a valid tar archive
   /bin/tar -tf "${BACKUPDIR}/${BACKUPFILE}" >/dev/null
+
+  # test if it contains the configuration archive as signed
+  expected=$(grep ' \./usr_local\.tar\.gz$' "${TMPDIR}/signature.sha256" | cut -d' ' -f1)
+  actual=$(/bin/tar -xOf "${BACKUPDIR}/${BACKUPFILE}" usr_local.tar.gz | /usr/bin/sha256sum | cut -d' ' -f1)
+  if [[ -z "${expected}" ]] || [[ "${expected}" != "${actual}" ]]; then
+    exit 1
+  fi
 
   exit 0
 else

@@ -58,7 +58,11 @@ check process lighttpd with pidfile /var/run/lighttpd-angel.pid
       exec "/bin/triggerAlarm.tcl 'lighttpd: high filedescriptor usage (>95%)' 'WatchDog: lighttpd-highfd' true"
     if failed port 443 protocol https and certificate valid > 30 days for 5 cycles then
       exec "/bin/triggerAlarm.tcl 'HTTPS certificate expiring in < 30 days' 'WatchDog: lighttpd-expired-sslcert' true"
-    if failed port 80 protocol http for 5 cycles then restart
+    # check a static file of lighttpd itself: "/" is forwarded to ReGaHss,
+    # which answers 503 while it is starting or busy, and restarting
+    # lighttpd for that would only loop (cf. OpenCCU/OpenCCU#4637);
+    # ReGaHss has its own check below
+    if failed port 80 protocol http request "/webui/site.webmanifest" for 5 cycles then restart
     if failed port 1999 for 5 cycles then restart
     if failed port 2000 for 5 cycles then restart
     if failed port 2001 for 5 cycles then restart
@@ -309,7 +313,24 @@ check program hb_rf_eth-Check with path "/bin/grep -q 1 /sys/class/hb-rf-eth/hb-
       repeat every 5 cycles
     depends on hb_rf_eth-CheckEnabled
 
-check program hb_rf_eth-CheckEnabled with path "/usr/bin/test -e /etc/config/hb_rf_eth"
+# restart the RF stack (multimacd, rfd and HMIPServer) if the HB-RF-ETH had to
+# start a new session (e.g. after a restart of the gateway) while the radio
+# module was in use, as its state is unknown then. All of them are restarted
+# in one go, as rfd and HMIPServer would otherwise keep using the removed
+# /dev/mmd_* devices until the rfdDevice/HMIPServerDevice checks restart them
+# and rfd sets UNREACH for the devices it fails to reach in the meantime
+# (cf. https://github.com/OpenCCU/OpenCCU/issues/4774).
+check program hb_rf_eth-Session with path "/bin/sh -c '! /bin/grep -qs 1 /sys/class/hb-rf-eth/hb-rf-eth/session_lost'"
+    group homematic
+    if status != 0 then
+      exec "/bin/restartRFStack.sh 'HB-RF-ETH session reset'"
+      repeat every 5 cycles
+    depends on hb_rf_eth-CheckEnabled
+
+# the checks of the HB-RF-ETH are enabled if this system connects it
+# (/etc/config/hb_rf_eth) or uses one connected by the host of a container
+# (its radio module in /var/hm_mode, cf. S47InitRFHardware)
+check program hb_rf_eth-CheckEnabled with path "/bin/sh -c '/usr/bin/test -e /etc/config/hb_rf_eth || /bin/grep -qs DEVTYPE=.HB-RF-ETH@ /var/hm_mode'"
     group homematic
     if status != 0 for 1 cycles then unmonitor
 
@@ -346,7 +367,7 @@ check process tailscaled with pidfile /var/run/tailscale/tailscaled.pid
 # network interface (tailscale0) monitoring
 check network tailscale0 interface tailscale0
     group system
-    if failed link for 3 cycles then restart
+    if link down for 3 cycles then restart
     if 1 restart within 1 cycles then
       exec "/bin/triggerAlarm.tcl 'tailscale0 interface: link down' 'WatchDog: tailscale0-down' true"
     depends on tailscaleEnabled

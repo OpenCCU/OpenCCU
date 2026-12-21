@@ -18,6 +18,22 @@ if { [[ -e /sys/class/leds/rpi_rf_mod:rgb:status/multi_index ]] || [[ -e /sys/cl
   fi
 fi
 
+# Keep HmIP multicast (HAP/DRAP discovery) on the interface of the default
+# route, i.e. the network whose IP the CCU reports as its own. In the
+# container IFACE is always eth0, which with several networks (e.g. a macvlan
+# for the HAP/DRAP and a bridge or overlay network for a reverse proxy) need
+# not be that network (cf. OpenCCU/OpenCCU#4088). Without a default route
+# IFACE is taken. An existing route (e.g. set up by the Home Assistant app)
+# is kept.
+setup_multicast_route() {
+  local dev
+  if /sbin/ip -4 route show 224.0.0.0/24 | grep -q .; then
+    return 0
+  fi
+  dev=$(/sbin/ip -4 route get 1 2>/dev/null | sed -n '1s/.*[[:space:]]dev[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p')
+  /sbin/ip route add 224.0.0.0/24 dev "${dev:-${IFACE}}" scope link 2>/dev/null
+}
+
 # we exit if if-up.d is called for "lo"
 if [[ "${IFACE}" == "lo" ]]; then
   exit 0
@@ -47,16 +63,17 @@ fi
 case "${IFACE}" in
 
   *)
-    # wait until the link is up
+    # wait until the link is up (at most 12 s, checked every 0.2 s,
+    # one dot every 2 s)
     /sbin/ip link set "${IFACE}" up
     i=0
     while [[ "$(cat "/sys/class/net/${IFACE}/carrier")" == "0" ]]; do
-      sleep 2
+      sleep 0.2
       i=$((i+1))
-      if [[ $i -ge 6 ]]; then
+      if [[ $i -ge 60 ]]; then
         break
       fi
-      echo -n "."
+      [[ $((i % 10)) -eq 0 ]] && echo -n "."
     done
 
     # if the link is not up we continue only if this is a
@@ -83,15 +100,12 @@ case "${MODE}" in
     echo -n "fixed, "
 
     # get IP data within container environment
-    IP=$(/sbin/ip -4 route get 1 | head -1 | cut -d' ' -f8 | tr -d '\n')
+    IP=$(/sbin/ip -4 route get 1 2>/dev/null | sed -n '1s/.*[[:space:]]src[[:space:]]\{1,\}\([0-9.]\{1,\}\).*/\1/p')
     GATEWAY=$(/sbin/ip -4 route | grep default | awk '{print $3}')
     NETMASK=$(/sbin/ifconfig "${IFACE}" | grep "inet addr" | cut -d: -f4)
     NAMESERVER1=$(grep -E "^nameserver [[:digit:]]" /etc/resolv.conf | awk 'FNR==1{print $2}')
     NAMESERVER2=$(grep -E "^nameserver [[:digit:]]" /etc/resolv.conf | awk 'FNR==2{print $2}')
-    # keep HmIP multicast on the active interface in multi-NIC setups
-    if ! /sbin/ip -4 route show 224.0.0.0/24 | grep -q .; then
-      /sbin/ip route add 224.0.0.0/24 dev "${IFACE}" scope link 2>/dev/null
-    fi
+    setup_multicast_route
 
     # update CURRENT_XYZ in /etc/config/netconfig
 

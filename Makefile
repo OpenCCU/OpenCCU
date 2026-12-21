@@ -1,10 +1,10 @@
-BUILDROOT_VERSION=2026.08
-BUILDROOT_SHA256=0d1aaec0dfd1272ccaea0084a03f9e5bff2018ea06bfd7cb61eaf3c5c7ca4027
+BUILDROOT_VERSION=2026.11
+BUILDROOT_SHA256=b39ac9719847af116705cac23d67066274cf417ebf4231081dab49bf72006c64
 BUILDROOT_EXTERNAL=buildroot-external
 DEFCONFIG_DIR=$(BUILDROOT_EXTERNAL)/configs
 OPENCCU_BASE_VERSION=$(shell grep "OPENCCU_BASE_COMPAT_VERSION =" $(BUILDROOT_EXTERNAL)/package/openccu-base/openccu-base.mk | cut -d' ' -f3)
 OPENCCU_BASE_SOURCE_VERSION=$(shell grep "^OPENCCU_BASE_VERSION =" $(BUILDROOT_EXTERNAL)/package/openccu-base/openccu-base.mk | cut -d' ' -f3)
-OPENCCU_BASE_ROOTFS_PATCH_DIR=$(BUILDROOT_EXTERNAL)/package/openccu-base/rootfs-patches
+OPENCCU_BASE_PKG_DIR=$(BUILDROOT_EXTERNAL)/package/openccu-base
 DATE=$(shell date +%Y%m%d)
 PRODUCT=
 PRODUCT_VERSION:=$(OPENCCU_BASE_VERSION).$(DATE)
@@ -23,7 +23,7 @@ PLATFORM:=$(shell echo -n $(PRODUCT) | sed 's/_\(amd64\|arm.*\)//')
 
 .NOTPARALLEL: $(PRODUCTS) $(addsuffix -release, $(PRODUCTS)) $(addsuffix -clean, $(PRODUCTS)) build-all clean-all release-all
 .PHONY: all build release clean clean-all distclean default buildroot-help help updatePkg \
-	build-$(PRODUCT)/legal-info check-openccu-base
+	build-$(PRODUCT)/legal-info check-openccu-base check-patches
 
 all: help
 
@@ -112,10 +112,14 @@ check: buildroot-$(BUILDROOT_VERSION) build-$(PRODUCT)/.config
 	buildroot-$(BUILDROOT_VERSION)/utils/check-package --exclude PackageHeader --br2-external $(BUILDROOT_EXTERNAL)/package/*/*
 	$(MAKE) PRODUCT=$(PRODUCT) check-openccu-base
 
+# verify that all patches of the global patch directories apply to the
+# package versions of the product (download, extract and patch only)
+check-patches: buildroot-$(BUILDROOT_VERSION) build-$(PRODUCT)/.config
+	@echo "[checking patches: $(PRODUCT)]"
+	scripts/check-patches.sh $(shell pwd)/build-$(PRODUCT)
+
 check-openccu-base: buildroot-$(BUILDROOT_VERSION) build-$(PRODUCT)/.config
-	@echo "[checking generated rootfs patches: OPENCCU_BASE $(OPENCCU_BASE_VERSION)]"
-	$(OPENCCU_BASE_ROOTFS_PATCH_DIR)/create_patches.sh --check
-	@echo "[preparing patch validation sources: OPENCCU_BASE $(OPENCCU_BASE_SOURCE_VERSION)]"
+	@echo "[preparing validation sources: OPENCCU_BASE $(OPENCCU_BASE_SOURCE_VERSION)]"
 	$(MAKE) -C build-$(PRODUCT) openccu-base-patch
 	@set -eu; \
 		openccu_base_dir="$(shell pwd)/build-$(PRODUCT)/build/openccu-base-$(OPENCCU_BASE_SOURCE_VERSION)"; \
@@ -127,10 +131,11 @@ check-openccu-base: buildroot-$(BUILDROOT_VERSION) build-$(PRODUCT)/.config
 		}; \
 		python3 scripts/testcases/build/test_devicetypes_assets.py "$$openccu_base_dir"; \
 		python3 scripts/testcases/build/test_version_headers.py "$$openccu_base_dir"; \
-		$(OPENCCU_BASE_ROOTFS_PATCH_DIR)/stage_validation_rootfs.sh \
+		$(OPENCCU_BASE_PKG_DIR)/stage_assets.sh \
 			"$$openccu_base_dir" "$$validation_dir/rootfs"; \
-		$(OPENCCU_BASE_ROOTFS_PATCH_DIR)/validate_patches.sh \
-			"$$validation_dir/rootfs" "$$openccu_base_dir"
+		$(OPENCCU_BASE_PKG_DIR)/validate_rootfs.sh "$$validation_dir/rootfs"; \
+		python3 scripts/testcases/build/test_apply_base_pr.py \
+			"$$openccu_base_dir" "$$validation_dir/rootfs"
 
 clean-all: $(addsuffix -clean, $(PRODUCTS))
 $(addsuffix -clean, $(PRODUCTS)): %:
@@ -208,6 +213,7 @@ help:
 	@echo "  $(MAKE) release-all: build+create release archive for all supported products"
 	@echo
 	@echo "  $(MAKE) <product>-check: run ci consistency check for product"
+	@echo "  $(MAKE) PRODUCT=<product> check-patches: check that all package patches apply for product"
 	@echo "  $(MAKE) check-all: run ci consistency check all supported platforms"
 	@echo
 	@echo "  $(MAKE) <product>-clean: remove build directory for product"

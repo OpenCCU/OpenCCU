@@ -40,7 +40,43 @@ init() {
   # check if we have an external loghost and if so, modify
   # the SYSLOG appender in log4j2.xml accordingly.
   if [[ -n "${LOGHOST}" ]]; then
-    sed -i "s|host=\"127\.0\.0\.1\"|host=\"${LOGHOST}\"|" /var/etc/log4j2.xml
+    # LOGHOST may carry a port as syslogd (S07logging) accepts it:
+    # "host:port" or "[ipv6]:port". The Syslog appender of log4j2 takes host
+    # and port apart, port 514 if none or an invalid one is given
+    # (cf. https://github.com/OpenCCU/OpenCCU/issues/4880)
+    loghost_host=${LOGHOST}
+    loghost_port=514
+    case "${LOGHOST}" in
+      \[*\]:*)
+        loghost_host=${LOGHOST%%]:*}
+        loghost_host=${loghost_host#\[}
+        loghost_port=${LOGHOST##*]:}
+        ;;
+      \[*\])
+        loghost_host=${LOGHOST#\[}
+        loghost_host=${loghost_host%]}
+        ;;
+      *:*:*)
+        # an IPv6 address without port
+        ;;
+      *:*)
+        loghost_host=${LOGHOST%:*}
+        loghost_port=${LOGHOST##*:}
+        ;;
+    esac
+    # only digits, without leading zeros and at most 5 of them, so that the
+    # range check cannot fail on a number too large for the shell
+    case "${loghost_port}" in
+      ''|*[!0-9]*) loghost_port=514 ;;
+    esac
+    loghost_port=${loghost_port#"${loghost_port%%[!0]*}"}
+    case "${loghost_port}" in
+      ''|??????*) loghost_port=514 ;;
+    esac
+    if [[ "${loghost_port}" -lt 1 ]] || [[ "${loghost_port}" -gt 65535 ]]; then
+      loghost_port=514
+    fi
+    sed -i "s|host=\"127\.0\.0\.1\" port=\"514\"|host=\"${loghost_host}\" port=\"${loghost_port}\"|" /var/etc/log4j2.xml
     sed -i "/AppenderRef ref=\"File\"/a\\    <AppenderRef ref=\"SYSLOG\"\\/>" /var/etc/log4j2.xml
   fi
 
@@ -61,7 +97,28 @@ init() {
   # users can override the storagePath by specifying an own storage
   # path in /etc/config/CustomStoragePath
   if [[ -f /etc/config/CustomStoragePath ]]; then
-    storagePath=$(cat /etc/config/CustomStoragePath)
+    customPath=$(cat /etc/config/CustomStoragePath)
+
+    # a folder that contains the settings or the add-ons (e.g. /usr/local or
+    # /) cannot be used: its .nobackup (see below) would leave them out of
+    # every system backup (cf. https://github.com/OpenCCU/OpenCCU/issues/4868)
+    realPath=$(realpath "${customPath}" 2>/dev/null)
+    customPathUsable=true
+    if [[ -n "${realPath}" ]]; then
+      for protectedPath in /usr/local/etc/config /usr/local/addons; do
+        case "${protectedPath}/" in
+          "${realPath%/}/"*) customPathUsable=false ;;
+        esac
+      done
+    fi
+
+    if [[ "${customPathUsable}" == "true" ]]; then
+      storagePath=${customPath}
+    else
+      echo -n "WARNING: CustomStoragePath ${customPath} ignored (contains the settings or add-ons), "
+      # remove the .nobackup created there before
+      rm -f "${realPath%/}/.nobackup"
+    fi
   fi
 
   # in case a storagePath is specified we make sure it is setup
@@ -106,6 +163,24 @@ init() {
 
   if [[ -n "${HM_HMIP_DEV}" ]]; then
 
+    # HMIPServer cannot read a metaData.conf or linkData.conf without content
+    # (e.g. 0 bytes after a power loss while it was written): its metadata
+    # (e.g. the channel parameters of a HmIPW-DRBL4) or link data (names and
+    # descriptions of direct links) then stay unset and nothing new can be
+    # saved. A missing file is created anew, so an empty one is removed
+    # (cf. https://github.com/OpenCCU/OpenCCU/issues/4612,
+    # https://github.com/OpenCCU/OpenCCU-Base/issues/509)
+    # (only if grep has read the file and found nothing, exit code 1, not
+    # if it could not read it, exit code 2)
+    for datafile in /etc/config/crRFD/data/metaData.conf /etc/config/crRFD/data/linkData.conf; do
+      [[ -f "${datafile}" ]] || continue
+      grep -q '[^[:space:]]' "${datafile}" 2>/dev/null
+      if [[ $? -eq 1 ]]; then
+        echo -n "WARNING: removed empty ${datafile}, "
+        rm -f "${datafile}"
+      fi
+    done
+
     # if no raw uart is used to connect to the rf module (e.g. HmIP-RFUSB)
     # we have to set the device node
     if [[ "${HM_HMIP_DEVNODE}" != "${HM_HMRF_DEVNODE}" ]] ||
@@ -133,6 +208,34 @@ init() {
     # set Lan.Routing.Enabled which will enable the advanced HmIP Routing capabilities
     # in crRFD.
     sed -i "s|^Lan\.Routing\.Enabled=.*$|Lan.Routing.Enabled=${ADVANCED_HMIP}|" /var/etc/crRFD.conf
+
+    # optional override: /etc/hmipserver.default (the image) and then
+    # /etc/config/hmipserver.default (the user) may set
+    # HMIP_BIND_ADDRESS=127.0.0.1 to keep the XML-RPC port of the HmIP server
+    # (Legacy.Port) off the LAN when every client runs on the CCU. Only the
+    # IPv4 loopback address is accepted (also as ::ffff:127.0.0.1): the
+    # local clients (InterfacesList.xml, updateDCVars.tcl, the lighttpd
+    # proxy) reach the port on 127.0.0.1. Each file is checked on its own,
+    # so an invalid user value cannot drop a valid one from the image.
+    HMIP_BIND_ADDRESS=
+    for f in /etc/hmipserver.default /etc/config/hmipserver.default; do
+      [[ -r "${f}" ]] || continue
+      bind_addr=$(HMIP_BIND_ADDRESS=; . "${f}" >/dev/null 2>&1; echo "${HMIP_BIND_ADDRESS}")
+      case "${bind_addr}" in
+        "")
+          ;;
+        127.0.0.1|::ffff:127.0.0.1)
+          HMIP_BIND_ADDRESS=${bind_addr}
+          ;;
+        *)
+          echo -n "WARNING: HMIP_BIND_ADDRESS in ${f} ignored (only 127.0.0.1 is supported), "
+          ;;
+      esac
+    done
+    if [[ -n "${HMIP_BIND_ADDRESS}" ]]; then
+      sed -i "/^Legacy\.BindAddress=/d" /var/etc/crRFD.conf
+      echo "Legacy.BindAddress=${HMIP_BIND_ADDRESS}" >>/var/etc/crRFD.conf
+    fi
 
   else
     HM_SERVER=/opt/HMServer/HMServer.jar:/opt/HMServer/coupling/ESHBridge.jar

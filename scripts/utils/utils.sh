@@ -36,6 +36,7 @@ import sys
 import urllib.request
 import urllib.error
 import json
+import os
 import xml.etree.ElementTree as ET
 
 owner, repo, tag_filter_pattern = sys.argv[1:]
@@ -48,13 +49,17 @@ headers = {
     "Accept-Language": "en-US,en;q=0.5",
     "User-Agent": "OpenCCU-dependency-updater",
 }
+api_headers = dict(headers)
+token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+if token:
+    api_headers["Authorization"] = f"Bearer {token}"
 
 try:
     page = 1
     while True:
         request = urllib.request.Request(
             f"{api_url}?per_page=100&page={page}",
-            headers=headers,
+            headers=api_headers,
         )
         with urllib.request.urlopen(request) as response:
             releases = json.load(response)
@@ -133,11 +138,19 @@ function resolve_latest_github_head_commit_for_path() {
   local owner=${1}
   local repo=${2}
   local path=${3}
+  local token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+  local auth=()
   local commit
 
-  commit=$(wget --quiet -O - "https://api.github.com/repos/${owner}/${repo}/commits?path=${path}&per_page=1" \
-    | grep -m1 '"sha"' \
-    | sed -E 's/.*"sha": "([^"]+)".*/\1/')
+  # Unauthenticated API requests share a small hourly limit per IP address,
+  # which hosted CI runners often exhaust.
+  if [[ -n "${token}" ]]; then
+    auth=(--header="Authorization: Bearer ${token}")
+  fi
+
+  commit=$(wget --quiet "${auth[@]}" -O - "https://api.github.com/repos/${owner}/${repo}/commits?path=${path}&per_page=1" \
+    | grep '"sha"' \
+    | sed -n -E '1s/.*"sha": "([^"]+)".*/\1/p')
 
   if [[ -z "${commit}" ]]; then
     echo "Failed to resolve latest commit for path ${path} in ${owner}/${repo}" >&2
@@ -167,6 +180,21 @@ function report_update_version_label() {
 
   if [[ -n "${GITHUB_OUTPUT}" && -n "${label}" ]]; then
     echo "version_label=${label}" >>"${GITHUB_OUTPUT}"
+  fi
+}
+
+# Report the previous and new version of the update explicitly, e.g. when
+# an update script changes more than one package or the version can not be
+# read from the version file of the dependency update workflow. Used for the
+# PR branch name and metadata instead of the version file. No-op outside of
+# GitHub Actions.
+function report_update_versions() {
+  local previous_version=${1}
+  local version=${2}
+
+  if [[ -n "${GITHUB_OUTPUT}" && -n "${version}" ]]; then
+    echo "previous_version=${previous_version}" >>"${GITHUB_OUTPUT}"
+    echo "version=${version}" >>"${GITHUB_OUTPUT}"
   fi
 }
 

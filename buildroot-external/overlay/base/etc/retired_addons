@@ -1,0 +1,19 @@
+# Addons whose functions are part of the firmware. /etc/init.d/S55InitAddons
+# removes such an addon before the addons are initialized, /bin/install_addon
+# refuses to install it (exit code 107): its rc.d script would otherwise
+# patch the WebUI files a second time.
+#
+# One line per addon, the fields separated by blanks:
+# - rc.d name: name of the start script of the addon in
+#   /usr/local/etc/config/rc.d and in rc.d/ of its archive
+# - firmware marker: a file of the firmware that brings the functions of the
+#   addon; the line only applies if it exists and is no symbolic link (a link
+#   is put there by the addon itself)
+# - keep: <subfolder>:<pattern> - a path to remove that contains files
+#   matching <pattern> in <subfolder> keeps that subfolder (e.g. device
+#   descriptions of the user), "-" for none
+# - paths to remove: absolute paths of the files and folders of the addon
+#
+# rc.d name          firmware marker                            keep                       paths to remove
+jp-hb-devices-addon  /firmware/rftypes/hb-uni-sen-cap-moist.xml customized_firmware:*.xml  /usr/local/etc/config/rc.d/jp-hb-devices-addon /usr/local/etc/config/addons/www/jp-hb-devices-addon /usr/local/addons/jp-hb-devices-addon-new /usr/local/addons/jp-hb-devices-addon
+programmedrucken     /www/webui/js/common/print.js              -                          /usr/local/etc/config/rc.d/programmedrucken /usr/local/etc/config/addons/www/print /usr/local/etc/config/addons/print

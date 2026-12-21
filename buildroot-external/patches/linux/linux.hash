@@ -3,5 +3,5 @@ sha256  fb5a425bd3b3cd6071a3a9aff9909a859e7c1158d54d32e07658398cd67eb6a0  COPYIN
 sha256  8780e78a1a737e127f25a65f6d95269bffd36158dc261114de7859b490bfc5aa  LICENSES/preferred/GPL-2.0
 sha256  8e378ab93586eb55135d3bc119cce787f7324f48394777d00c34fa3d0be3303f  LICENSES/exceptions/Linux-syscall-note
 # Locally calculated
-sha256  3eacbbb1253a913034efd38ce6aeee2def137eb40c799af2745db874796e389d  stable_20260609.tar.gz
-sha256  5bd9acdc82ec5efc3790ae840e5aaa40dfde7efff261cf6dde902dc570acf98c  linux-6.18.57.tar.xz
+sha256  a763da73670e659df47b6345b2ade0021c3bcb550bd90c76037ce3277761e443  stable_20261127.tar.gz
+sha256  92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c  linux-6.18.70.tar.xz
