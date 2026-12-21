@@ -359,6 +359,9 @@ if [[ ! -e "${OVERRIDE_FILE}" ]]; then
     # NOT an all-clear, so we log it to avoid a false sense of security.
     log notice "could not determine public IPv4 address - external port scan skipped"
     progress "check 3/3: skipped (public IPv4 could not be determined)"
+  elif [[ ! -x /usr/bin/nmap ]]; then
+    log notice "nmap not available - external port scan skipped"
+    progress "check 3/3: skipped (nmap not available)"
   elif behindCGNAT "${PUBLIC_IP4}"; then
     # connection via carrier-grade NAT (e.g. DS-Lite on many cable and fiber
     # connections, satellite or mobile/LTE/5G providers): a router port
@@ -366,9 +369,6 @@ if [[ ! -e "${OVERRIDE_FILE}" ]]; then
     # external scan is skipped.
     log notice "carrier-grade NAT (CGNAT) detected (${CGNAT_REASON}) - external port scan skipped"
     progress "check 3/3: skipped (CGNAT connection detected)"
-  elif [[ ! -x /usr/bin/nmap ]]; then
-    log notice "nmap not available - external port scan skipped"
-    progress "check 3/3: skipped (nmap not available)"
   else
     # use nmap to get all open ports @ the public IP (use -T4 instead of -T5
     # to reduce the amount of missed open ports caused by dropped packets)
