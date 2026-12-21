@@ -1,7 +1,7 @@
 #!/bin/sh
 # shellcheck shell=dash disable=SC2169,SC3010,SC3001
 #
-# Port Forwarding check script v2.1
+# Port Forwarding check script v2.2
 # Copyright (c) 2022-2026 Jens Maus <mail@jens-maus.de>
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,7 +26,10 @@
 #     firewall is actually restricting access to local source networks when
 #     it is supposed to (i.e. it catches a silently failed prevention), and
 #  3) a best-effort external port scan of the public IPv4 address which tries
-#     to identify a router port forwarding that links back to this CCU.
+#     to identify a router port forwarding that links back to this CCU. The
+#     scan is skipped if the connection uses a carrier-grade NAT (CGNAT, incl.
+#     DS-Lite), since the public IPv4 then belongs to the provider's NAT
+#     gateway and a router port forwarding can not expose the CCU on it.
 #
 # Note on detection limits: a host can not reliably observe its own external
 # attack surface from behind the NAT/firewall (a self-scan of the device's
@@ -84,6 +87,63 @@ checkCCU() {
       ;;
   esac
   progress "probe did not match OpenCCU API response"
+  return 1
+}
+
+# isCGNAT <ipv4>
+# Returns 0 if the given IPv4 address lies within an address range that is
+# only used between a customer router and a carrier-grade NAT (CGNAT) of the
+# provider, 1 otherwise:
+#  - 100.64.0.0/10: shared address space for CGNAT (RFC 6598)
+#  - 192.0.0.0/29:  B4/AFTR addresses of a DS-Lite connection (RFC 6333)
+isCGNAT() {
+  # only accept a complete dotted quad (e.g. not "100" or "100.64")
+  expr "${1}" : '[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}$' >/dev/null || return 1
+  _o1=${1%%.*}
+  _rest=${1#*.}
+  _o2=${_rest%%.*}
+  _rest=${_rest#*.}
+  _o3=${_rest%%.*}
+  _o4=${_rest#*.}
+  if [[ "${_o1}" -eq 100 ]] && [[ "${_o2}" -ge 64 ]] && [[ "${_o2}" -le 127 ]]; then
+    return 0
+  fi
+  [[ "${_o1}" -eq 192 ]] && [[ "${_o2}" -eq 0 ]] && [[ "${_o3}" -eq 0 ]] && [[ "${_o4}" -le 7 ]]
+}
+
+# behindCGNAT <public ipv4>
+# Returns 0 if this CCU is (most likely) connected to the internet via a
+# carrier-grade NAT (CGNAT), including the AFTR of a DS-Lite connection. In
+# that case a port forwarding in the local router can not make the CCU
+# reachable from the internet and the detected public IPv4 belongs to a NAT
+# gateway of the provider, so scanning it is pointless (and means scanning a
+# third party system). Detection is done by
+#  a) the detected public IPv4 itself being a CGNAT address (see isCGNAT), or
+#  b) one of the first network hops towards it being a CGNAT address.
+# With a public IPv4 of its own the router answers the traceroute itself, so
+# no provider hops are visible then. The detection is heuristic: if the
+# provider uses other (e.g. RFC 1918) addresses or the hops do not answer,
+# no CGNAT is detected and the scan runs as before.
+# On detection CGNAT_REASON names the address that matched.
+behindCGNAT() {
+  CGNAT_REASON=""
+  if isCGNAT "${1}"; then
+    CGNAT_REASON="public IPv4 ${1}"
+    progress "check 3/3: detected public IPv4 ${1} is a CGNAT address"
+    return 0
+  fi
+
+  if [[ -x /usr/bin/traceroute ]]; then
+    progress "check 3/3: checking first network hops for CGNAT addresses"
+    for _hop in $(/usr/bin/traceroute -n -m 4 -q 1 -w 2 "${1}" 2>/dev/null | /usr/bin/awk '$1 ~ /^[0-9]+$/ { print $1 ":" $2 }'); do
+      if isCGNAT "${_hop#*:}"; then
+        CGNAT_REASON="hop ${_hop%%:*}: ${_hop#*:}"
+        progress "check 3/3: CGNAT hop ${_hop#*:} detected"
+        return 0
+      fi
+    done
+  fi
+
   return 1
 }
 
@@ -297,7 +357,7 @@ if [[ ! -e "${OVERRIDE_FILE}" ]]; then
   done
 
   if [[ -z "${PUBLIC_IP4}" ]]; then
-    # could not determine the public IPv4 address (e.g. an IPv6-only / DS-Lite
+    # could not determine the public IPv4 address (e.g. an IPv6-only
     # connection or all lookup services being unreachable). This is explicitly
     # NOT an all-clear, so we log it to avoid a false sense of security.
     log notice "could not determine public IPv4 address - external port scan skipped"
@@ -305,6 +365,13 @@ if [[ ! -e "${OVERRIDE_FILE}" ]]; then
   elif [[ ! -x /usr/bin/nmap ]]; then
     log notice "nmap not available - external port scan skipped"
     progress "check 3/3: skipped (nmap not available)"
+  elif behindCGNAT "${PUBLIC_IP4}"; then
+    # connection via carrier-grade NAT (e.g. DS-Lite on many cable and fiber
+    # connections, satellite or mobile/LTE/5G providers): a router port
+    # forwarding can not expose the CCU on the shared public IPv4, so the
+    # external scan is skipped.
+    log notice "carrier-grade NAT (CGNAT) detected (${CGNAT_REASON}) - external port scan skipped"
+    progress "check 3/3: skipped (CGNAT connection detected)"
   else
     # use nmap to get all open ports @ the public IP (use -T4 instead of -T5
     # to reduce the amount of missed open ports caused by dropped packets)
