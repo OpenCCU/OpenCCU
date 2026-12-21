@@ -91,9 +91,8 @@ checkCCU() {
 # Returns 0 if the given IPv4 address lies within the shared address space
 # 100.64.0.0/10 (RFC 6598) used for carrier-grade NAT (CGNAT), 1 otherwise.
 isCGNAT() {
-  case "${1}" in
-    *[!0-9.]*|"") return 1 ;;
-  esac
+  # only accept a complete dotted quad (e.g. not "100" or "100.64")
+  expr "${1}" : '[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}$' >/dev/null || return 1
   _o1=${1%%.*}
   _rest=${1#*.}
   _o2=${_rest%%.*}
