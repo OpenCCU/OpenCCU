@@ -3,6 +3,9 @@
 <title>OpenCCU Installation</title>
 </head>
 <body>
+<!-- OPENCCU_CHANGELOG_BEGIN -->
+<!-- OPENCCU_CHANGELOG_END -->
+<div style="font-weight:normal">
 <p><b>&#9749; Bitte unterst&uuml;tzen Sie OpenCCU!</b></p>
 <p>Wenn Sie OpenCCU n&uuml;tzlich finden, unterst&uuml;tzen Sie bitte die Weiterentwicklung:</p>
 <p><a href="https://github.com/sponsors/OpenCCU" target="_blank"><img src="https://img.shields.io/badge/GitHub%20Sponsors-sponsor-pink.svg" alt="GitHub Sponsors"/></a>
@@ -22,10 +25,6 @@ dieses Firmware-Update Ihre s&auml;mtlichen Einstellungen &uuml;bernommen. Wir
 raten Ihnen jedoch trotzdem dazu ein separates Backup vor dem Update auf
 diese Firmware durchzuf&uuml;hren und an einem sicheren Ort aufzubewahren.</p>
 <hr/>
-<p><b>Zum aktuellen ChangeLog und zur Release-&Uuml;bersicht besuchen Sie:</b> <a href="https://github.com/OpenCCU/OpenCCU/releases" target="_blank">https://github.com/OpenCCU/OpenCCU/releases</a>.</p>
-<p><b>&Auml;nderungen in dieser Version im Vergleich zur vorherigen Version:</b></p>
-<!-- OPENCCU_CHANGELOG_BEGIN -->
-<!-- OPENCCU_CHANGELOG_END -->
 <p>Bei der "OpenCCU" Software/Firmware handelt es sich um ein freies,
 nicht-kommerzielles Open Source Projekt (<a href="https://openccu.de/" target="_blank">https://openccu.de/</a>)
 das selbst unter der <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank">Apache 2.0 Lizenz</a>
@@ -52,5 +51,6 @@ F&Uuml;R EINEN BESTIMMTEN ZWECK. Sie allein sind verantwortlich f&uuml;r die
 Beurteilung, ob die Nutzung oder Weiterverbreitung dieser Software
 angemessen ist, und &uuml;bernehmen die Risiken, die mit Ihrer Nutzung
 verbunden sind.</p>
+</div>
 </body>
 </html>

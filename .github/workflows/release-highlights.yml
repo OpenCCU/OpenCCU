@@ -1,0 +1,36 @@
+# Check of the highlights of the coming release, whose Markdown files are
+# ignored by the CI build
+# yamllint disable rule:truthy
+---
+name: Release Highlights
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - '.github/release-highlights/**'
+  pull_request:
+    paths:
+      - '.github/release-highlights/**'
+
+# default read-only permission
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check highlights
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check highlights
+        run: |
+          python3 scripts/release-notes.py check
+          python3 scripts/testcases/build/test_release_notes.py -v

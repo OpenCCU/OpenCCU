@@ -21,6 +21,11 @@ on:
         required: true
         default: 'all'
         type: string
+      regenerate_notes:
+        description: 'Create the text of an existing release draft anew (edits get lost)?'
+        required: true
+        type: 'boolean'
+        default: false
 
 # default read-only permission
 permissions:
@@ -35,6 +40,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       upload_url: ${{ steps.release_drafter.outputs.upload_url }}
+      release_id: ${{ steps.release_drafter.outputs.id }}
       occu_version: ${{ steps.env.outputs.occu_version }}
       version: ${{ steps.env.outputs.version }}
       date: ${{ steps.env.outputs.date }}
@@ -69,6 +75,16 @@ jobs:
         id: previoustag
         uses: WyriHaximus/github-action-get-previous-tag@83f26fea93bc7efcbca2eb5591f5eaaf66b8f206  # v2.1.0
 
+      # highlights of this release (.github/release-highlights): a real build
+      # must not start without them or with those of the previous release
+      - name: Check highlights
+        shell: bash
+        env:
+          PREVIOUS_TAG: ${{ steps.previoustag.outputs.tag }}
+          REQUIRED: ${{ github.event.inputs.test_workflow != 'true' && '--required' || '' }}
+        run: |
+          python3 scripts/release-notes.py check --previous-tag "${PREVIOUS_TAG}" ${REQUIRED}
+
       # The OpenCCU-Base revisions of the previous and of this release, for the
       # changes of its components (scripts/openccu-base-changes.py)
       - name: Determine OpenCCU-Base revisions
@@ -96,87 +112,82 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # the time of the merge at the end of every entry, which
+      # scripts/release-notes.py needs for the order and removes
+      - name: Prepare changelog configuration
+        shell: bash
+        run: |
+          jq '.pr_template += " <!-- $" + "{{MERGED_AT}} -->"' \
+            .github/release-changelog-config.json >release-changelog-config.json
+
       - name: Generate changelog
         id: changelog
         uses: mikepenz/release-changelog-builder-action@fd5e5bd95bc816fdb5da704f80acfdb18895aca6  # v6
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          configuration: ".github/release-changelog-config.json"
+          configuration: "release-changelog-config.json"
           fromTag: ${{ steps.previoustag.outputs.tag }}
           toTag: ${{ github.sha }}
 
+      # the text of the release page and, for the update dialog of the WebUI,
+      # one HTML fragment per language (scripts/release-notes.py)
       - name: Generate release notes
         shell: bash
         env:
+          CHANGELOG: ${{ steps.changelog.outputs.changelog }}
+          VERSION: ${{ steps.env.outputs.version }}
+          PREVIOUS_TAG: ${{ steps.previoustag.outputs.tag }}
           BASE_OLD: ${{ steps.base.outputs.old }}
           BASE_NEW: ${{ steps.base.outputs.new }}
         run: |
-          export CHANGELOG="$(cat <<'EOF' | sed 's/@Copilot/@jens-maus/g'
-          ${{ steps.changelog.outputs.changelog }}
-          EOF
-          )"
-          export VERSION=${{ steps.env.outputs.version }}
-          export PREVIOUS_TAG=${{ steps.previoustag.outputs.tag }}
-          envsubst <.github/release-template.md >/tmp/release-template.md
-
-          # OpenCCU-Base changes (scripts/openccu-base-changes.py) in the space
-          # left of 120000 characters (GitHub limits a release text to 125000)
-          LIMIT=$((120000 - $(wc -c < /tmp/release-template.md)))
-          python3 scripts/openccu-base-changes.py openccu-base "${BASE_OLD}" \
-            "${BASE_NEW}" "${LIMIT}" >/tmp/openccu-base-changes.md
-          if [[ -s /tmp/openccu-base-changes.md ]]; then
-            BASE_CHANGELOG="$(cat /tmp/openccu-base-changes.md)"
-            export BASE_CHANGELOG="${BASE_CHANGELOG}"$'\n\n'
-            envsubst <.github/release-template.md >/tmp/release-template.md
-          fi
+          printf '%s\n' "${CHANGELOG}" >/tmp/changelog.md
+          COMMON=(--version "${VERSION}" --previous-tag "${PREVIOUS_TAG}"
+                  --changelog /tmp/changelog.md
+                  --base-dir openccu-base --base-old "${BASE_OLD}" --base-new "${BASE_NEW}")
+          python3 scripts/release-notes.py notes "${COMMON[@]}" >/tmp/release-template.md
+          python3 scripts/release-notes.py dialog "${COMMON[@]}" \
+            --output-dir /tmp/changelog-summary
           echo "Release notes: $(wc -c < /tmp/release-template.md) characters"
 
-      - name: Generate ChangeLog summary
+      # The edited text of an existing draft is kept, also that of the draft
+      # of a test run ("<version>-draft") for the real build
+      - name: Keep text of existing draft
+        if: github.event.inputs.regenerate_notes != 'true'
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_USER_PAT }}
+          VERSION: ${{ steps.env.outputs.version }}
+          PREVIOUS_TAG: ${{ steps.previoustag.outputs.tag }}
+          TAG: ${{ steps.env.outputs.tag }}
         run: |
-          CHANGE_ITEMS=$(cat <<'EOF' | sed -n 's/^[[:space:]]*[-*][[:space:]]\+//p' | sed 's/@Copilot/@jens-maus/g'
-          ${{ steps.changelog.outputs.changelog }}
-          EOF
-          )
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" >/tmp/releases.json
+          for tag in "${TAG}" "${VERSION}-draft"; do
+            jq -j --arg tag "${tag}" \
+              'first(.[] | select(.draft and .tag_name == $tag)) | .body // ""' \
+              /tmp/releases.json >/tmp/draft.md
+            if [[ -s /tmp/draft.md ]]; then
+              echo "::notice::Keeping the text of the existing draft ${tag}"
+              # the checksums of a test run are not those of the real build
+              [[ "${tag}" == "${TAG}" ]] && RESET="" || RESET="--reset-checksums"
+              python3 scripts/release-notes.py refresh --previous-tag "${PREVIOUS_TAG}" ${RESET} \
+                /tmp/draft.md >/tmp/release-template.md
+              break
+            fi
+          done
 
-          # one line for the OpenCCU-Base components with changes
-          BASE_COMPONENTS=$(sed -n 's/^##### \[\([A-Za-z0-9_.-]*\)\](.*/\1/p' /tmp/openccu-base-changes.md | awk '!seen[$0]++' | paste -sd , - | sed 's/,/, /g')
-
-          mkdir -p /tmp/changelog-summary
-
-          generate_summary() {
-            local lang="$1"
-            local outfile="$2"
-            local label_fallback label_base label_base_end
-            case "${lang}" in
-              de)
-                label_fallback='Siehe Release-Seite f&uuml;r den vollst&auml;ndigen Changelog.'
-                label_base='OpenCCU-Base: &Auml;nderungen in'
-                label_base_end='(siehe Release-Seite)'
-                ;;
-              *)
-                label_fallback='See release page for the full changelog.'
-                label_base='OpenCCU-Base: changes in'
-                label_base_end='(see release page)'
-                ;;
-            esac
-            {
-              echo '<ul>'
-              if [[ -n "${BASE_COMPONENTS}" ]]; then
-                echo "<li>${label_base} ${BASE_COMPONENTS} ${label_base_end}</li>"
-              fi
-              if [[ -n "${CHANGE_ITEMS}" ]]; then
-                printf '%s\n' "${CHANGE_ITEMS}" | python3 -c "import html,sys; [print('<li>' + html.escape(line.strip(), quote=True).encode('ascii', 'xmlcharrefreplace').decode('ascii') + '</li>') for line in sys.stdin if line.strip()]"
-              else
-                echo "<li>${label_fallback}</li>"
-              fi
-              echo '</ul>'
-              echo '<hr/>'
-            } >"${outfile}"
-          }
-
-          generate_summary en /tmp/changelog-summary/changelog-summary.en.html
-          generate_summary de /tmp/changelog-summary/changelog-summary.de.html
+      - name: List highlight candidates
+        if: github.event.inputs.test_workflow == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREVIOUS_TAG: ${{ steps.previoustag.outputs.tag }}
+        run: |
+          SINCE=$(git log -1 --format=%cs "${PREVIOUS_TAG}")
+          gh api -X GET search/issues -f per_page=100 --jq .items \
+            -f q="repo:OpenCCU/OpenCCU repo:OpenCCU/OpenCCU-Base label:highlight closed:>=${SINCE}" \
+            >/tmp/candidates.json
+          python3 scripts/release-notes.py candidates /tmp/candidates.json >>"${GITHUB_STEP_SUMMARY}"
 
       - name: Create release draft
         id: release_drafter
@@ -482,31 +493,20 @@ jobs:
       - name: Download all workflow artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
 
-      - name: Patch release draft
-        shell: bash
-        run: |
-          for f in */*.mf; do
-            while read -r line; do
-              NEEDLE=$(echo "${line}" | awk '{print $3}' | sed 's/.*-\(.*\..*\)$/\1/')
-              SHACKS=$(echo "${line}" | awk '{print $2}')
-              if [[ "${NEEDLE##*.}" == "ova" ]]; then
-                NEEDLE="ova"
-              fi
-              sed -i "s/XSHA${NEEDLE}X/${SHACKS}/" release-template.md/release-template.md
-            done < <(cat ${f})
-          done
-
+      # only the checksums are changed, so edits saved during the build are
+      # kept. GitHub offers no conditional update of a release, so do not save
+      # the draft while this step runs (see DEVELOPMENT.md)
       - name: Update release draft
-        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd  # v1.21.0
-        with:
-          tag: ${{ needs.release_draft.outputs.tag }}
-          bodyFile: release-template.md/release-template.md
-          allowUpdates: true
-          draft: true
-          prerelease: false
-          omitNameDuringUpdate: true
-          omitPrereleaseDuringUpdate: true
-          token: ${{ secrets.RELEASE_USER_PAT }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_USER_PAT }}
+          RELEASE_ID: ${{ needs.release_draft.outputs.release_id }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.body // ""' >/tmp/notes.md
+          test -s /tmp/notes.md
+          python3 scripts/release-notes.py checksums /tmp/notes.md */*.mf
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F body=@/tmp/notes.md --jq .html_url
 
   ##########################################
   # OCI/Docker build and registry push step

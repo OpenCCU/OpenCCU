@@ -4,12 +4,7 @@ This is release ${VERSION} of OpenCCU which is a **XXXXX** release with the foll
 
 <sub>[Hier klicken für deutschsprachige 🇩🇪🇦🇹🇨🇭 Version des ChangeLogs/Diskussionsbeitrag](https://homematic-forum.de/forum/viewtopic.php?f=65&t=XXXXX)</sub>
 
-## 🚧 Changes:
-<sub>For all changes, see the [full commit log](https://github.com/OpenCCU/OpenCCU/compare/${PREVIOUS_TAG}...${VERSION}).</sub>
-
-${BASE_CHANGELOG}${CHANGELOG}
-
-## 📝 Support:
+${HIGHLIGHTS}${CHANGES}## 📝 Support:
 For support on installation and help please visit the following web pages:
 
 [OpenCCU - Documentation :us:](https://github.com/OpenCCU/OpenCCU/wiki/en.Home)
