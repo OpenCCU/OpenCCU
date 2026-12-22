@@ -36,6 +36,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -160,6 +161,13 @@ def read_highlights(language, version=None, directory=HIGHLIGHTS):
         raise ValueError(f"{path.name}: {error}") from None
 
 
+def references(item):
+    """Return the issues and pull requests an item names, sorted. GitHub
+    ignores the case of the repository."""
+    return sorted((repo.lower(), number)
+                  for repo, number in REFERENCE_RE.findall(item))
+
+
 def check_highlights(found):
     """Return the problems of {language: parsed highlights}."""
     states = {lang: "none" if h == "none" else "empty" if h is None else "text"
@@ -177,7 +185,8 @@ def check_highlights(found):
                             f"{MAX_HIGHLIGHTS}")
         for items in sections.values():
             problems += [f"{lang}: no pull request or issue (#<number>): {i}"
-                         for i in items if not NUMBER_LINK_RE.search(i)]
+                         for i in items
+                         if not (NUMBER_LINK_RE.search(i) and references(i))]
     for key, _ in SECTIONS:
         counts = {lang: len(h[key]) for lang, h in found.items()}
         if len(set(counts.values())) > 1:
@@ -186,7 +195,7 @@ def check_highlights(found):
                             ", ".join(f"{k}: {v}" for k, v in counts.items()))
             continue
         for number, items in enumerate(zip(*(h[key] for h in found.values())), 1):
-            if len({tuple(sorted(REFERENCE_RE.findall(i))) for i in items}) > 1:
+            if len({tuple(references(i)) for i in items}) > 1:
                 problems.append(f"{TITLES[key].lstrip('# ')}, item {number}: "
                                 "the languages name different issues or "
                                 "pull requests")
@@ -460,23 +469,27 @@ def candidates(found):
 def archive(version, built, directory=HIGHLIGHTS):
     """Store the highlights a release was built with ({language: text of
     next.<language>.md}) as those of version and start with empty files.
-    Nothing is changed if version is archived already (repeated build), and a
-    file edited since the build is kept for the coming release."""
+    Nothing is changed if version is archived already (repeated build), and
+    the files of all languages are kept if one was edited since the build, as
+    they have to match."""
     if any((directory / f"{version}.{lang}.md").exists() for lang in LANGUAGES):
         print(f"The highlights of {version} are archived already")
         return
+    built = {lang: text for lang, text in built.items()
+             if parse_highlights(text) is not None}
     for lang, text in built.items():
-        if parse_highlights(text) is None:
-            continue
         (directory / f"{version}.{lang}.md").write_text(
             COMMENT_RE.sub("", text).strip() + "\n", encoding="utf-8")
-        current = directory / f"next.{lang}.md"
-        if current.read_text(encoding="utf-8") != text:
-            print(f"::warning::{current.name} was changed during the build and "
-                  "is kept, remove the highlights of the release from it")
-            continue
-        current.write_text((directory / f"template.{lang}.md").read_text(
-            encoding="utf-8"), encoding="utf-8")
+    changed = [f"next.{lang}.md" for lang, text in built.items()
+               if (directory / f"next.{lang}.md").read_text("utf-8") != text]
+    if changed:
+        print(f"::warning::{', '.join(changed)} changed during the build: the "
+              "files of all languages are kept, remove the highlights of the "
+              "release from them")
+        return
+    for lang in built:
+        shutil.copyfile(directory / f"template.{lang}.md",
+                        directory / f"next.{lang}.md")
 
 
 def show_file(revision, path):

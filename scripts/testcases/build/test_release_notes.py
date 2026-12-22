@@ -131,6 +131,14 @@ class HighlightsTest(unittest.TestCase):
         self.assertIn("different issues", self.problems(
             EN.replace(f"{URL}/pull/414", f"{URL}/pull/414#issuecomment-2"),
             DE.replace("OpenCCU-Base#414", comment % (415, 415)))[0])
+        # the case of the repository does not matter
+        self.assertEqual(self.problems(EN, DE.replace(
+            "OpenCCU-Base#414",
+            f"[#414]({URL.replace('OpenCCU', 'openccu')}/pull/414)")), [])
+        # neither a discussion nor a commit is an issue or pull request
+        for other in ("discussions/414", "commit/414"):
+            self.assertIn("no pull request", self.problems(
+                EN.replace(f"{URL}/pull/414", f"{URL}/{other}"), DE)[0])
         self.assertIn("different number of items",
                       self.problems(EN, DE.split("### ")[0])[0])
         many = "## ⭐ Highlights\n" + "- item (#1)\n" * 11
@@ -176,6 +184,14 @@ class HighlightsTest(unittest.TestCase):
             self.assertEqual(rn.read_highlights("en", "1.2", tmp),
                              rn.parse_highlights(EN))
             self.assertEqual(rn.read_highlights("en", None, tmp), "none")
+            # and the other language, which has to match
+            (tmp / "next.en.md").write_text(EN.replace("Sort", "Move"), "utf-8")
+            (tmp / "next.de.md").write_text(DE, "utf-8")
+            rn.archive("1.3", built, tmp)
+            self.assertEqual((tmp / "next.de.md").read_text("utf-8"), DE)
+            self.assertEqual(rn.check_highlights(
+                {lang: rn.read_highlights(lang, None, tmp)
+                 for lang in rn.LANGUAGES}), [])
 
 
 class ChangesTest(unittest.TestCase):
