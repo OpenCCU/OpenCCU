@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Check the text of a release and the summary of the update dialog made by
+scripts/release-notes.py."""
+import importlib.util
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location(
+    "release_notes", ROOT / "scripts/release-notes.py")
+rn = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rn)
+
+EN = """<!-- how to write it, e.g.
+1. **an example** (#1)
+-->
+## ⭐ Highlights
+
+1. **Sort programs:** Moved with
+   the mouse. (OpenCCU-Base#397)
+2. **Fewer add-ons:** Built in. ([#414](https://github.com/OpenCCU/OpenCCU-Base/pull/414))
+
+### ⚠️ Before you update
+
+- Some add-ons are removed. (#4931) **Exception:** `HB-X`. (#4944)
+"""
+DE = """## ⭐ Highlights
+
+1. **Programme sortieren:** Größe & "Ort" <b> per Maus. (OpenCCU-Base#397)
+2. **Weniger Addons:** Eingebaut. (OpenCCU-Base#414)
+
+### ⚠️ Vor dem Update beachten
+
+- Einige Addons werden entfernt. (#4931) **Ausnahme:** `HB-X`. (#4944)
+"""
+CHANGELOG = """#### 🏠 CCU/homematicIP Service Changes
+
+- bump openccu-base to 3.89.15 (#90, @jens-maus)
+- fix a service of the WebUI (#80, @Copilot)
+
+#### 🌐 WebUI Changes
+
+- fix a service of the WebUI (#80, @Copilot)
+
+#### 🖥️ Operating System Changes
+
+- bump kernel-upstream from 6.18.40 to 6.18.44 (#79, @jens-maus)
+- bump kernel-upstream from 6.18.38 to 6.18.40 (#70, @jens-maus)
+- bump rpi to kernel 6.18.44 (#69, @jens-maus)
+
+#### 🔄 Other Changes
+
+- build(deps): bump kernel-upstream from 6.18.30 to 6.18.38 (#60, @x)
+- No changes
+"""
+URL = "https://github.com/OpenCCU/OpenCCU-Base"
+SECTIONS = f"""## Component changes
+
+### ReGaHss
+
+#### R1.00.0388.0288 (2026-12-19)
+
+* fix events of the interfaces.
+  (cf. [OpenCCU/OpenCCU#4932](https://github.com/OpenCCU/OpenCCU/issues/4932))
+* add an option.
+
+### webui
+
+#### 3.89.15 (2026-12-21)
+
+* sort programs ([#397]({URL}/pull/397), fixes [#36]({URL}/issues/36), @a).
+* add a dialog ([#398]({URL}/pull/398), @b).
+* fix a dialog ([#399]({URL}/pull/399), @b).
+"""
+VALUES = {"VERSION": "3.89.15.20261222", "PREVIOUS_TAG": "3.89.14.20261121"}
+
+
+def components():
+    return rn.components_of(rn.load_base_changes(), SECTIONS, "3.89.15")
+
+
+class HighlightsTest(unittest.TestCase):
+    def test_references_become_links(self):
+        found = rn.parse_highlights(EN)
+        self.assertEqual(found["highlights"][0],
+                         "**Sort programs:** Moved with the mouse. "
+                         f"([#397]({URL}/issues/397))")
+        self.assertEqual(found["highlights"][1],
+                         f"**Fewer add-ons:** Built in. ([#414]({URL}/pull/414))")
+        self.assertEqual(found["fixes"], [])
+
+    def test_release_page(self):
+        text = rn.render_highlights(rn.parse_highlights(EN))
+        self.assertTrue(text.startswith("## ⭐ Highlights\n\n1. **Sort"))
+        self.assertIn("\n2. **Fewer", text)
+        self.assertIn("\n### ⚠️ Before you update\n\n- Some", text)
+        self.assertNotIn("Important fixes", text)
+        self.assertEqual(rn.render_highlights("none"), "")
+        self.assertIn("XXXXX", rn.render_highlights(None))
+
+    def test_states(self):
+        for language in rn.LANGUAGES:
+            template = rn.HIGHLIGHTS / f"template.{language}.md"
+            self.assertIsNone(rn.parse_highlights(template.read_text("utf-8")))
+        self.assertEqual(rn.parse_highlights("<!-- x -->\nNone\n"), "none")
+        for text in ("## Other\n", "text\n", "## ⭐ Highlights\n\ntext\n"):
+            self.assertRaises(ValueError, rn.parse_highlights, text)
+
+    def problems(self, en, de):
+        return rn.check_highlights({"en": rn.parse_highlights(en),
+                                    "de": rn.parse_highlights(de)})
+
+    def test_check(self):
+        self.assertEqual(self.problems(EN, DE), [])
+        self.assertEqual(self.problems("none", "none"), [])
+        self.assertIn("differ", self.problems(EN, "none")[0])
+        self.assertIn("no pull request",
+                      self.problems(EN, DE.replace(" (OpenCCU-Base#414)", ""))[0])
+        self.assertIn("different numbers",
+                      self.problems(EN, DE.replace("#414", "#415"))[0])
+        self.assertIn("different number of items",
+                      self.problems(EN, DE.split("### ")[0])[0])
+        many = "## ⭐ Highlights\n" + "- item (#1)\n" * 11
+        self.assertIn("11 highlights", self.problems(many, many)[0])
+
+    def test_archived_highlights_are_valid(self):
+        versions = {p.name[:-len(".en.md")]
+                    for p in rn.HIGHLIGHTS.glob("[0-9]*.en.md")}
+        self.assertIn("3.89.15.20261222", versions)
+        for version in versions:
+            found = {lang: rn.read_highlights(lang, version)
+                     for lang in rn.LANGUAGES}
+            self.assertEqual(rn.check_highlights(found), [], version)
+
+    def test_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for name in ("template.en.md", "template.de.md"):
+                shutil.copy(rn.HIGHLIGHTS / name, tmp)
+                shutil.copy(rn.HIGHLIGHTS / name,
+                            tmp / name.replace("template", "next"))
+            rn.archive("1.0", tmp)
+            self.assertFalse((tmp / "1.0.en.md").exists())
+            (tmp / "next.en.md").write_text(EN, "utf-8")
+            (tmp / "next.de.md").write_text(DE, "utf-8")
+            rn.archive("1.1", tmp)
+            self.assertIsNone(rn.read_highlights("en", "1.2", tmp))
+            # a repeated build finds the archived ones
+            self.assertEqual(rn.read_highlights("en", "1.1", tmp),
+                             rn.parse_highlights(EN))
+            self.assertNotIn("<!--", (tmp / "1.1.en.md").read_text("utf-8"))
+
+
+class ChangesTest(unittest.TestCase):
+    def test_categories(self):
+        self.assertEqual(rn.parse_categories(CHANGELOG), {
+            "🏠 CCU/homematicIP Service":
+                ["- fix a service of the WebUI (#80, @jens-maus)"],
+            "🖥️ Operating System": [
+                "- bump kernel-upstream from 6.18.30 to 6.18.44 (#79, @jens-maus)",
+                "- bump rpi to kernel 6.18.44 (#69, @jens-maus)"]})
+
+    def test_components(self):
+        found = components()
+        self.assertEqual([c[0] for c in found], ["webui", "ReGaHss"])
+        self.assertEqual(found[0][3][0], f"- sort programs ([#397]({URL}/pull/397), "
+                                         f"[#36]({URL}/issues/36), @a)")
+        self.assertEqual(found[1][3], [
+            "- fix events of the interfaces ([#4932]"
+            "(https://github.com/OpenCCU/OpenCCU/issues/4932), @jens-maus)",
+            "- add an option (@jens-maus)"])
+
+    def notes(self, limit=120000):
+        return rn.render_notes(rn.TEMPLATE.read_text("utf-8"), VALUES,
+                               rn.parse_highlights(EN),
+                               rn.parse_categories(CHANGELOG), components(), limit)
+
+    def test_release_text(self):
+        text = self.notes()
+        self.assertNotIn("${", text)
+        order = [text.index(p) for p in (
+            "## ⭐ Highlights", "### ⚠️", "## 🚧 All changes", "## 📝 Support",
+            "## 📦 Download")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("compare/3.89.14.20261121...3.89.15.20261222", text)
+        self.assertIn("<b>🧩 OpenCCU-Base</b> (5 changes)</summary>", text)
+        self.assertIn("<b>ReGaHss</b> R1.00.0388.0288 (2 changes)</summary>", text)
+        self.assertIn("Service</b> (1 change)</summary>", text)
+        self.assertEqual(text.count("<details>"), text.count("</details>"))
+        # Markdown in HTML needs an empty line in front of it
+        self.assertNotRegex(text, r"</summary>\n[^\n]")
+
+    def test_limit_leaves_out_the_longest_component(self):
+        full = self.notes()
+        text = self.notes(len(full.encode()) - 1)
+        self.assertLess(len(text), len(full))
+        self.assertIn(f"[changelog of webui]({URL}/blob/3.89.15/src/webui/"
+                      "CHANGELOG.md)", text)
+        self.assertNotIn("add a dialog", text)
+        self.assertIn("<b>webui</b> (3 changes)", text)
+        self.assertIn("add an option", text)
+
+
+class DialogTest(unittest.TestCase):
+    def dialog(self, language, highlights):
+        return rn.render_dialog(language, VALUES["VERSION"], highlights,
+                                rn.parse_categories(CHANGELOG), components())
+
+    def test_highlights(self):
+        text = self.dialog("de", rn.parse_highlights(DE))
+        self.assertTrue(text.isascii())
+        order = [text.index(p) for p in (
+            "OpenCCU 3.89.15.20261222", "Vor dem Update", "Highlights",
+            "Release-Seite auf GitHub")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("<b>Programme sortieren:</b> Gr&#246;&#223;e &amp; \"Ort\" "
+                      "&lt;b&gt; per Maus.</li>", text)
+        self.assertIn("entfernt. <b>Ausnahme:</b> <code>HB-X</code>.</li>", text)
+        self.assertNotRegex(re.sub(r"&#\d+;", "", text), r"#\d")
+
+    def test_without_highlights_lists_the_changes(self):
+        for highlights in ("none", None):
+            text = self.dialog("en", highlights)
+            self.assertIn("Changes in this version", text)
+            self.assertIn("OpenCCU-Base: changes in webui, ReGaHss</li>", text)
+            self.assertIn("fix a service of the WebUI (#80, @jens-maus)</li>", text)
+            self.assertNotIn("openccu-base to", text)
+
+    def test_eula_files_start_with_the_summary(self):
+        begin, end = ("<!-- OPENCCU_CHANGELOG_BEGIN -->",
+                      "<!-- OPENCCU_CHANGELOG_END -->")
+        files = list((ROOT / "release/updatepkg").glob("*/EULA.*"))
+        self.assertTrue(files)
+        for path in files:
+            text = path.read_text("ascii")
+            self.assertEqual((text.count(begin), text.count(end)), (1, 1), path)
+            self.assertLess(text.index(begin), text.index("&#9749;"), path)
+            if path.name.endswith("_nightly"):
+                # the warning of an experimental version stays on top
+                self.assertLess(text.index('color="red"'), text.index(begin))
+
+
+class DraftTest(unittest.TestCase):
+    def setUp(self):
+        self.text = rn.render_notes(rn.TEMPLATE.read_text("utf-8"), VALUES, None,
+                                    {}, [], 120000)
+
+    def test_refresh_keeps_edits_and_adds_missing_highlights(self):
+        edited = self.text.replace("**XXXXX** release", "**major** release")
+        found = rn.parse_highlights(EN)
+        for text in (edited, edited.replace("\n", "\r\n")):
+            result = rn.refresh(text, found)
+            self.assertIn("**major** release", result)
+            self.assertIn("1. **Sort programs", result)
+            self.assertNotIn(rn.PLACEHOLDER, result)
+        self.assertEqual(rn.refresh(edited, None), edited)
+        # highlights which are there already are not touched
+        own = rn.refresh(edited, found).replace("Sort programs", "My text")
+        self.assertEqual(rn.refresh(own, found), own)
+
+    def test_checksums(self):
+        prefix = "OpenCCU-3.89.15.20261222"
+        names = re.findall(r"\[(OpenCCU-3[^\]]*)\]\(", self.text)
+        self.assertGreater(len(names), 10)
+
+        def manifest(digit):
+            return "".join(f"123 {digit * 64}  {n}\n" for n in names) + \
+                f"9 {'f' * 64}  {prefix}-rpi5.img\n"
+        text, count = rn.enter_checksums(self.text, [manifest("a")])
+        self.assertEqual(count, len(names))
+        self.assertEqual(text.count("a" * 64), len(names))
+        self.assertNotIn("XSHA", text)
+        # a repeated build replaces the former checksums
+        text, count = rn.enter_checksums(text, [manifest("b")])
+        self.assertEqual((count, text.count("b" * 64)), (len(names),) * 2)
+        self.assertNotIn("a" * 64, text)
+        # those of a test run are not kept
+        text = rn.refresh(text, None, reset_checksums=True)
+        self.assertNotIn("b" * 64, text)
+        self.assertIn(f"SHA256: XSHA{prefix}-rpi5.zipX</sub>", text)
+        self.assertEqual(rn.enter_checksums(text, [manifest("c")])[1], len(names))
+
+    def test_candidates(self):
+        def item(title, *labels):
+            return {"title": title, "number": 1, "labels": [{"name": n} for n in labels],
+                    "html_url": "https://github.com/OpenCCU/OpenCCU-Base/pull/1"}
+        text = rn.candidates([item("webui: fix x"), item("add y", "highlight"),
+                              item("z fails", ":bug: bug-report")])
+        new, fixed = text.split("### Fixed")
+        self.assertIn(f"- add y ([OpenCCU-Base#1]({URL}/pull/1))", new)
+        self.assertIn("webui: fix x", fixed)
+        self.assertIn("z fails", fixed)
+        self.assertIn("No issue", rn.candidates([]))
+
+
+if __name__ == "__main__":
+    unittest.main()

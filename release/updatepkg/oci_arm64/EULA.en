@@ -3,6 +3,9 @@
 <title>OpenCCU Installation</title>
 </head>
 <body>
+<!-- OPENCCU_CHANGELOG_BEGIN -->
+<!-- OPENCCU_CHANGELOG_END -->
+<div style="font-weight:normal">
 <p><b>&#9749; Please Support OpenCCU!</b></p>
 <p>If you find OpenCCU useful, consider supporting its further development:</p>
 <p><a href="https://github.com/sponsors/OpenCCU"><img src="https://img.shields.io/badge/GitHub%20Sponsors-sponsor-pink.svg" alt="GitHub Sponsors"/></a>
@@ -22,10 +25,6 @@ converted to be usable with the OpenCCU firmware. We do,
 however, suggest that you create a fresh backup before actually
 installing this firmware on your CCU device.</p>
 <hr/>
-<p><b>For recent ChangeLog and Releases overview visit:</b> <a href="https://github.com/OpenCCU/OpenCCU/releases">https://github.com/OpenCCU/OpenCCU/releases</a>.</p>
-<p><b>Changes in this release compared to the previous version:</b></p>
-<!-- OPENCCU_CHANGELOG_BEGIN -->
-<!-- OPENCCU_CHANGELOG_END -->
 <p>The "OpenCCU" software/firmware is a free and non-commercial
 open source software project (<a href=https://openccu.de/>https://openccu.de/</a>)
 which is distributed under the terms and conditions of the
@@ -52,5 +51,6 @@ conditions of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR
 A PARTICULAR PURPOSE. You are solely responsible for determining the
 appropriateness of using or redistributing OpenCCU and assume any
 risks associated with Your exercise of permissions under these terms.</p>
+</div>
 </body>
 </html>
