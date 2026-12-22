@@ -9,11 +9,16 @@ revisions <old> and <new> are taken from scripts/changelog-sections.py of
 the OpenCCU-Base checkout <openccu-base-dir> and grouped by component: every
 component is a heading linked to its changelog, with its new versions, and
 every entry is shortened to one line, like the other categories of the
-release notes, followed by all pull requests, issues and commits linked at
-the end of the entry and the GitHub user names of its authors:
+release notes, followed by all pull requests, issues, discussions and commits
+linked at the end of the entry and the GitHub user names of its authors:
 
   ##### [rfd](https://github.com/OpenCCU/OpenCCU-Base/blob/<new>/src/rfd/CHANGELOG.md) 2.6.1 – 2.7.1
   - fix a request to the radio module getting the answer of another one ([OpenCCU-Base#282](...), @jens-maus)
+
+Links to the non-public repositories of OpenCCU (ReGaHss) are left out, as
+readers cannot open them. An entry without a link to a public pull request or
+commit gets a link to its lines in the changelog instead ("Details"), where
+the change is described in full.
 
 If the category does not fit into <limit> characters, the entries of the
 components with the most text are replaced by one line with a link to their
@@ -36,9 +41,13 @@ SKIPPED_SUBSECTION = "Migrated from OpenCCU patches"
 RELEASE_VERSIONED = ("webui", "devicetypes", "hmipserver")
 
 LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)\s]*)\)")
-# a pull request, an issue or a commit on GitHub
+# a pull request, an issue, a discussion or a commit on GitHub
 CHANGE_RE = re.compile(r"https://github\.com/([\w.-]+)/([\w.-]+)/"
-                       r"(pull|issues|commit)/([0-9a-f]{7,40}|\d+)\b[^)\s]*")
+                       r"(pull|issues|discussions|commit)/([0-9a-f]{7,40}|\d+)\b[^)\s]*")
+# a discussion of the organization, which GitHub keeps in OpenCCU/OpenCCU
+ORG_DISCUSSION_RE = re.compile(r"https://github\.com/orgs/OpenCCU/discussions/(\d+)\b[^)\s]*")
+# repositories whose links only their members can open
+PRIVATE_REPOS = (("OpenCCU", "ReGaHss"),)
 AUTHOR_RE = re.compile(r"(?:^|[\s,(])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\b")
 # the end of the first sentence or clause, but not "e.g." or "i.e."
 SENTENCE_RE = re.compile(r"(?<!e\.g)(?<!i\.e)[.:;](?=\s|$)")
@@ -99,10 +108,33 @@ def references(text):
     return text, ""
 
 
+def entry_lines(changelog):
+    """Return {text: (first, last)} with the line numbers of the "* " entries
+    of a changelog, the text joined like in entries()."""
+    found = []
+    entry = None
+    for number, line in enumerate(changelog.splitlines(), 1):
+        if line.startswith("* "):
+            entry = [[line[2:]], number, number]
+            found.append(entry)
+        elif entry is not None and line.startswith("  "):
+            entry[0].append(line)
+            entry[2] = number
+        elif line.strip():
+            entry = None
+    result = {}
+    for lines, first, last in found:
+        result.setdefault(" ".join(" ".join(lines).split()), (first, last))
+    return result
+
+
 def change_label(url):
-    """Return the label of a link to a pull request, issue or commit:
+    """Return the label of a link to a pull request, issue, discussion or commit:
     "OpenCCU-Base#1" / "OpenCCU#2" for the repositories of OpenCCU,
     "owner/repo#3" for others and the short hash for a commit."""
+    match = ORG_DISCUSSION_RE.match(url)
+    if match:
+        return f"OpenCCU#{match.group(1)}"
     owner, repo, kind, ref = CHANGE_RE.match(url).groups()
     if kind == "commit":
         return ref[:7]
@@ -112,17 +144,21 @@ def change_label(url):
 def summarize(text):
     """Return (summary, links, authors) of a changelog entry: its first
     sentence or clause without parentheses and links, the
-    [(label, url), ...] of the pull requests, issues and commits linked in
-    its closing parenthesis (and of OpenCCU-Base pull requests linked
-    elsewhere in it) and the GitHub user names of its authors."""
+    [(label, url), ...] of the public pull requests, issues, discussions and
+    commits linked in its closing parenthesis (and of OpenCCU-Base pull
+    requests linked elsewhere in it) and the GitHub user names of its
+    authors."""
     body, refs = references(text)
     links = []
     for _, url in LINK_RE.findall(refs) + LINK_RE.findall(body):
         match = CHANGE_RE.fullmatch(url)
-        if not match:
+        if not match and not ORG_DISCUSSION_RE.fullmatch(url):
+            continue
+        if match and match.group(1, 2) in PRIVATE_REPOS:
             continue
         in_refs = (_, url) in LINK_RE.findall(refs)
-        if not in_refs and (match.group(1, 2, 3) != ("OpenCCU", "OpenCCU-Base", "pull")):
+        if not in_refs and (not match or match.group(1, 2, 3) !=
+                            ("OpenCCU", "OpenCCU-Base", "pull")):
             continue
         link = (change_label(url), url)
         if link not in links:
@@ -147,13 +183,32 @@ def summarize(text):
     return text, links, authors
 
 
-def groups(markdown):
+def shows_change(url):
+    """Return whether url is a pull request or commit, i.e. shows the change
+    itself and not only the report or discussion behind it."""
+    match = CHANGE_RE.fullmatch(url)
+    return bool(match) and match.group(3) in ("pull", "commit")
+
+
+def details_url(component, text, changelogs, url, new):
+    """Return the link to the lines of an entry in the changelog of its
+    component, or to the changelog if it does not contain the entry."""
+    link = f"{url}/blob/{new}/src/{component}/CHANGELOG.md"
+    lines = changelogs.get(component, {}).get(text)
+    # GitHub only has line anchors in the source view of a Markdown file
+    return f"{link}?plain=1#L{lines[0]}-L{lines[1]}" if lines else link
+
+
+def groups(markdown, changelogs, url, new):
     """Return {component: [line, ...]} of the release note lines of the
-    entries, one per entry, and the versions of the components."""
+    entries, one per entry, and the versions of the components. changelogs
+    is {component: entry_lines(...)} of the changelogs at <new>."""
     result = {}
     found, versions = entries(markdown)
     for component, text in found:
         summary, links, authors = summarize(text)
+        if not any(shows_change(link) for _, link in links):
+            links.append(("Details", details_url(component, text, changelogs, url, new)))
         refs = ", ".join([f"[{label}]({url})" for label, url in links]
                          + [f"@{a}" for a in authors])
         line = f"- {summary}" + (f" ({refs})" if refs else "")
@@ -227,7 +282,12 @@ def main():
     markdown = subprocess.run(["python3", SCRIPT, old, new], cwd=base_dir,
                               check=True, capture_output=True,
                               text=True).stdout
-    body, versions = groups(markdown)
+    changelogs = {}
+    for component in {c for c, _ in entries(markdown)[0]}:
+        changelogs[component] = entry_lines(subprocess.run(
+            ["git", "show", f"{new}:src/{component}/CHANGELOG.md"], cwd=base_dir,
+            check=True, capture_output=True, text=True).stdout)
+    body, versions = groups(markdown, changelogs, url, new)
     if not body:
         return
     text = fit(body, versions, url, old, new, limit)

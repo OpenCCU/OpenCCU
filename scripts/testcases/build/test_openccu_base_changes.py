@@ -68,7 +68,7 @@ SECTIONS = f"""## Component changes
 
 class OpenccuBaseChangesTest(unittest.TestCase):
     def render(self):
-        body, versions = obc.groups(SECTIONS)
+        body, versions = obc.groups(SECTIONS, {}, URL, "3.89.14")
         return obc.render(body, versions, URL, "3.89.14")
 
     def test_components_are_linked_headings_with_versions(self):
@@ -92,7 +92,8 @@ class OpenccuBaseChangesTest(unittest.TestCase):
         text = self.render()
         self.assertIn("- fix the setters BreakOnRestart(value) of a rule destination "
                       "leaving an extra value on the internal stack "
-                      "([OpenCCU#4722](https://github.com/OpenCCU/OpenCCU/issues/4722))",
+                      "([OpenCCU#4722](https://github.com/OpenCCU/OpenCCU/issues/4722), "
+                      f"[Details]({URL}/blob/3.89.14/src/ReGaHss/CHANGELOG.md))",
                       text)
         self.assertIn(f"([OpenCCU-Base#294]({URL}/pull/294))", text)
 
@@ -105,6 +106,42 @@ class OpenccuBaseChangesTest(unittest.TestCase):
         self.assertIn(f"([8be251d]({URL}/commit/8be251dab67c05c3dd9a5daa48d89558ad709acc), "
                       "@cn-eq3)", text)
 
+    def lines_of(self, changelog):
+        # changelog-sections.py leaves out the empty lines within an entry
+        lines = [line for line in changelog.splitlines() if line]
+        markdown = "\n".join(["### ReGaHss", *lines]).replace("\n## ", "\n#### ")
+        body, _ = obc.groups(markdown, {"ReGaHss": obc.entry_lines(changelog)},
+                             URL, "new")
+        return body["ReGaHss"]
+
+    def test_entries_without_public_change_link_to_their_changelog_lines(self):
+        regahss = "https://github.com/OpenCCU/ReGaHss/pull"
+        link = f"{URL}/blob/new/src/ReGaHss/CHANGELOG.md?plain=1"
+        self.assertEqual(self.lines_of(f"""## R1 (2026-12-19)
+
+* fix one: with
+  - a list.
+
+  ([#86]({regahss}/86))
+* fix two.
+* fix three. (cf. [#92]({regahss}/92),
+  [OpenCCU/OpenCCU#5](https://github.com/OpenCCU/OpenCCU/issues/5))
+
+* fix four. (cf. [OpenCCU/OpenCCU-Base#6]({URL}/pull/6))
+"""), [
+            f"- fix one ([Details]({link}#L3-L6))",
+            f"- fix two ([Details]({link}#L7-L7))",
+            "- fix three ([OpenCCU#5](https://github.com/OpenCCU/OpenCCU/issues/5), "
+            f"[Details]({link}#L8-L9))",
+            f"- fix four ([OpenCCU-Base#6]({URL}/pull/6))"])
+
+    def test_discussions_are_kept(self):
+        for url in ("https://github.com/orgs/OpenCCU/discussions/4932",
+                    "https://github.com/OpenCCU/OpenCCU/discussions/4932"):
+            self.assertEqual(
+                obc.summarize(f"fix it. (cf. [OpenCCU/OpenCCU#4932]({url}))"),
+                ("fix it", [("OpenCCU#4932", url)], []))
+
     def test_migrated_patches_are_left_out(self):
         self.assertNotIn("OpenCCU already had", self.render())
 
@@ -114,7 +151,7 @@ class OpenccuBaseChangesTest(unittest.TestCase):
         self.assertEqual(names, ["ReGaHss", "hmipserver", "rfd"])
 
     def test_limit_replaces_the_largest_components_by_a_changelog_link(self):
-        body, versions = obc.groups(SECTIONS)
+        body, versions = obc.groups(SECTIONS, {}, URL, "3.89.14")
         full = obc.render(body, versions, URL, "3.89.14")
         text = obc.fit(body, versions, URL, "3.89.11", "3.89.14", len(full) - 1)
         self.assertLessEqual(len(text), len(full) - 1)
