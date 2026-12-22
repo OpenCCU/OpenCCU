@@ -121,8 +121,9 @@ class HighlightsTest(unittest.TestCase):
         self.assertIn("differ", self.problems(EN, "none")[0])
         self.assertIn("no pull request",
                       self.problems(EN, DE.replace(" (OpenCCU-Base#414)", ""))[0])
-        self.assertIn("different numbers",
-                      self.problems(EN, DE.replace("#414", "#415"))[0])
+        for other in ("OpenCCU-Base#415", "#414"):
+            self.assertIn("different issues", self.problems(
+                EN, DE.replace("OpenCCU-Base#414", other))[0])
         self.assertIn("different number of items",
                       self.problems(EN, DE.split("### ")[0])[0])
         many = "## ⭐ Highlights\n" + "- item (#1)\n" * 11
@@ -144,16 +145,30 @@ class HighlightsTest(unittest.TestCase):
                 shutil.copy(rn.HIGHLIGHTS / name, tmp)
                 shutil.copy(rn.HIGHLIGHTS / name,
                             tmp / name.replace("template", "next"))
-            rn.archive("1.0", tmp)
+            empty = {lang: (tmp / f"next.{lang}.md").read_text("utf-8")
+                     for lang in rn.LANGUAGES}
+            built = {"en": EN, "de": DE}
+            rn.archive("1.0", empty, tmp)
             self.assertFalse((tmp / "1.0.en.md").exists())
             (tmp / "next.en.md").write_text(EN, "utf-8")
             (tmp / "next.de.md").write_text(DE, "utf-8")
-            rn.archive("1.1", tmp)
+            rn.archive("1.1", built, tmp)
             self.assertIsNone(rn.read_highlights("en", "1.2", tmp))
             # a repeated build finds the archived ones
             self.assertEqual(rn.read_highlights("en", "1.1", tmp),
                              rn.parse_highlights(EN))
             self.assertNotIn("<!--", (tmp / "1.1.en.md").read_text("utf-8"))
+            # repeated, the highlights of the next release are kept
+            (tmp / "next.en.md").write_text("none", "utf-8")
+            rn.archive("1.1", {"en": "none", "de": "none"}, tmp)
+            self.assertEqual(rn.read_highlights("en", "1.1", tmp),
+                             rn.parse_highlights(EN))
+            self.assertEqual(rn.read_highlights("en", None, tmp), "none")
+            # as well as those changed during the build
+            rn.archive("1.2", built, tmp)
+            self.assertEqual(rn.read_highlights("en", "1.2", tmp),
+                             rn.parse_highlights(EN))
+            self.assertEqual(rn.read_highlights("en", None, tmp), "none")
 
 
 class ChangesTest(unittest.TestCase):
@@ -164,6 +179,13 @@ class ChangesTest(unittest.TestCase):
             "🖥️ Operating System": [
                 "- bump kernel-upstream from 6.18.30 to 6.18.44 (#79, @jens-maus)",
                 "- bump rpi to kernel 6.18.44 (#69, @jens-maus)"]})
+
+    def test_newest_update_by_time_of_the_merge(self):
+        text = ("#### A Changes\n- bump foo from 1 to 2 (#20, @a) "
+                "<!-- 2026-12-01T10:00:00.000Z -->\n#### B Changes\n"
+                "- bump foo from 2 to 3 (#10, @a) <!-- 2026-12-02T10:00:00.000Z -->\n")
+        self.assertEqual(rn.parse_categories(text),
+                         {"B": ["- bump foo from 1 to 3 (#10, @a)"]})
 
     def test_components(self):
         found = components()
@@ -218,10 +240,15 @@ class DialogTest(unittest.TestCase):
             "OpenCCU 3.89.15.20261222", "Vor dem Update", "Highlights",
             "Release-Seite auf GitHub")]
         self.assertEqual(order, sorted(order))
-        self.assertIn("<b>Programme sortieren:</b> Gr&#246;&#223;e &amp; \"Ort\" "
+        self.assertIn("<b>Programme sortieren:</b> Gr&#246;&#223;e &amp; &quot;Ort&quot; "
                       "&lt;b&gt; per Maus.</li>", text)
         self.assertIn("entfernt. <b>Ausnahme:</b> <code>HB-X</code>.</li>", text)
         self.assertNotRegex(re.sub(r"&#\d+;", "", text), r"#\d")
+
+    def test_links(self):
+        self.assertEqual(rn.to_html('[a](https://x.org/"onclick=1) [b](javascript:x)'),
+                         '<a href="https://x.org/&quot;onclick=1" '
+                         'target="_blank">a</a> b')
 
     def test_without_highlights_lists_the_changes(self):
         for highlights in ("none", None):

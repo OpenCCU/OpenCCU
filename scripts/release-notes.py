@@ -83,6 +83,10 @@ LONG_LABEL_RE = re.compile(
 # "#1" and "OpenCCU-Base#1" outside of links in the highlights files
 SHORT_REF_RE = re.compile(r"(?<![\w/\[&#-])(OpenCCU(?:-Base)?)?#(\d+)\b")
 NUMBER_LINK_RE = re.compile(r"\[#\d+\]\((https://github\.com/[^)\s]*)\)")
+# "owner/repo", number: an issue address may stand for a pull request
+REFERENCE_RE = re.compile(
+    r"\]\(https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)\)")
+MERGED_RE = re.compile(r"\s*<!--\s*(.*?)\s*-->$")
 NUMBER_GROUP_RE = re.compile(
     r"\s*\(\[#\d+\]\([^)\s]*\)(?:,\s*\[#\d+\]\([^)\s]*\))*\)")
 ENTRY_AUTHOR_RE = re.compile(r"[ (]@[\w-]+")
@@ -181,9 +185,10 @@ def check_highlights(found):
                             ", ".join(f"{k}: {v}" for k, v in counts.items()))
             continue
         for number, items in enumerate(zip(*(h[key] for h in found.values())), 1):
-            if len({tuple(sorted(re.findall(r"\[#(\d+)\]", i))) for i in items}) > 1:
+            if len({tuple(sorted(REFERENCE_RE.findall(i))) for i in items}) > 1:
                 problems.append(f"{TITLES[key].lstrip('# ')}, item {number}: "
-                                "the languages name different numbers")
+                                "the languages name different issues or "
+                                "pull requests")
     return problems
 
 
@@ -208,33 +213,40 @@ def render_highlights(highlights):
 def parse_categories(changelog):
     """Return {category: [entry, ...]} of the changelog of the pull requests,
     without the updates of openccu-base, whose changes are listed on their
-    own, and with every pull request only in its first category."""
+    own, and with every pull request only in its first category. An entry may
+    end with the time of its merge as a comment, which is removed."""
     result = {}
     seen = set()
+    merged = {}
     entries = None
     for line in changelog.replace("@Copilot", "@jens-maus").splitlines():
         if line.startswith("#"):
             title = re.sub(r" Changes$", "", line.lstrip("# ").strip())
             entries = result.setdefault(title, [])
         elif line.startswith("- ") and line.strip() != "- No changes":
+            match = MERGED_RE.search(line)
+            line = MERGED_RE.sub("", line).rstrip()
+            merged[line] = match[1] if match else ""
             if entries is None:
                 entries = result.setdefault("🔄 Other", [])
             if line not in seen and not line.startswith(BASE_BUMP):
-                entries.append(line.rstrip())
+                entries.append(line)
             seen.add(line)
-    return keep_newest_bumps({k: v for k, v in result.items() if v})
+    return keep_newest_bumps({k: v for k, v in result.items() if v}, merged)
 
 
-def keep_newest_bumps(categories):
+def keep_newest_bumps(categories, merged):
     """Return the categories with only the newest update of every package,
-    in all categories. "from <old>" becomes the version of the oldest one."""
+    in all categories, by the time of the merge ({entry: time}) or else by
+    the number. "from <old>" becomes the version of the oldest one."""
     bumps = {}
     for title, entries in categories.items():
         for entry in entries:
             match = BUMP_RE.match(entry)
             if match:
                 bumps.setdefault(match["package"], []).append(
-                    (int(match["number"]), title, entry, match["old"]))
+                    ((merged.get(entry, ""), int(match["number"])),
+                     title, entry, match["old"]))
     replaced = {}
     for found in bumps.values():
         found.sort(key=lambda bump: bump[0])
@@ -346,8 +358,10 @@ def to_html(text):
     """Return the inline Markdown of a highlight as HTML, without the numbers
     of the pull requests, in ASCII as required for the EULA files."""
     text = NUMBER_GROUP_RE.sub("", text)
-    text = html.escape(text, quote=False)
-    text = LINK_RE.sub(r'<a href="\2" target="_blank">\1</a>', text)
+    text = html.escape(text)
+    text = LINK_RE.sub(
+        lambda m: f'<a href="{m[2]}" target="_blank">{m[1]}</a>'
+        if m[2].startswith("https://") else m[1], text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
     text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
     return text
@@ -397,7 +411,7 @@ def refresh(text, highlights, reset_checksums=False):
     checksums become placeholders for those of another build."""
     text = text.replace("\r\n", "\n")
     if reset_checksums:
-        text = re.sub(r"(\[([^\]\s]+)\]\([^)\s]*\)[^\n]*?SHA256:\s*)[^\s<]+",
+        text = re.sub(r"(\]\([^)\s]*/([^)\s/]+)\)[^\n]*?SHA256:\s*)[^\s<]+",
                       r"\g<1>XSHA\g<2>X", text)
     if highlights is not None:
         text = text.replace(PLACEHOLDER + "\n", render_highlights(highlights))
@@ -406,7 +420,7 @@ def refresh(text, highlights, reset_checksums=False):
 
 def enter_checksums(text, manifests):
     """Return (text, number of entered checksums). A checksum belongs to the
-    file linked in front of it, so an older one is replaced as well."""
+    file whose download is linked in front of it, so an older one is replaced as well."""
     count = 0
     for manifest in manifests:
         for line in manifest.splitlines():
@@ -415,7 +429,7 @@ def enter_checksums(text, manifests):
                 continue
             name = re.escape(fields[2].lstrip("*").rsplit("/", 1)[-1])
             text, found = re.subn(
-                rf"(\[{name}\]\([^)\s]*\)[^\n]*?SHA256:\s*)[^\s<]+",
+                rf"(\]\([^)\s]*/{name}\)[^\n]*?SHA256:\s*)[^\s<]+",
                 rf"\g<1>{fields[1]}", text)
             count += found
     return text, count
@@ -442,18 +456,33 @@ def candidates(found):
     return "\n".join(parts)
 
 
-def archive(version, directory=HIGHLIGHTS):
-    """Store the highlights of the coming release as those of version and
-    start with empty files. Nothing is stored if there are none."""
-    for lang in LANGUAGES:
-        current = directory / f"next.{lang}.md"
-        text = current.read_text(encoding="utf-8")
+def archive(version, built, directory=HIGHLIGHTS):
+    """Store the highlights a release was built with ({language: text of
+    next.<language>.md}) as those of version and start with empty files.
+    Nothing is changed if version is archived already (repeated build), and a
+    file edited since the build is kept for the coming release."""
+    if any((directory / f"{version}.{lang}.md").exists() for lang in LANGUAGES):
+        print(f"The highlights of {version} are archived already")
+        return
+    for lang, text in built.items():
         if parse_highlights(text) is None:
             continue
         (directory / f"{version}.{lang}.md").write_text(
             COMMENT_RE.sub("", text).strip() + "\n", encoding="utf-8")
+        current = directory / f"next.{lang}.md"
+        if current.read_text(encoding="utf-8") != text:
+            print(f"::warning::{current.name} was changed during the build and "
+                  "is kept, remove the highlights of the release from it")
+            continue
         current.write_text((directory / f"template.{lang}.md").read_text(
             encoding="utf-8"), encoding="utf-8")
+
+
+def show_file(revision, path):
+    """Return the text of a file of this repository at a revision."""
+    return subprocess.run(
+        ["git", "show", f"{revision}:{path.relative_to(ROOT)}"], cwd=ROOT,
+        check=True, capture_output=True, encoding="utf-8").stdout
 
 
 # --- commands ------------------------------------------------------------
@@ -499,6 +528,7 @@ def parse_arguments():
 
     command = commands.add_parser("archive")
     command.add_argument("version")
+    command.add_argument("revision", help="commit the release was built from")
     return parser.parse_args()
 
 
@@ -560,7 +590,9 @@ def main():
     elif args.command == "candidates":
         print(candidates(json.loads(args.items.read_text(encoding="utf-8"))))
     elif args.command == "archive":
-        archive(args.version)
+        archive(args.version, {
+            lang: show_file(args.revision, HIGHLIGHTS / f"next.{lang}.md")
+            for lang in LANGUAGES})
 
 
 if __name__ == "__main__":

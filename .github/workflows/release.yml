@@ -112,12 +112,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # the time of the merge at the end of every entry, which
+      # scripts/release-notes.py needs for the order and removes
+      - name: Prepare changelog configuration
+        shell: bash
+        run: |
+          jq '.pr_template += " <!-- $" + "{{MERGED_AT}} -->"' \
+            .github/release-changelog-config.json >release-changelog-config.json
+
       - name: Generate changelog
         id: changelog
         uses: mikepenz/release-changelog-builder-action@fd5e5bd95bc816fdb5da704f80acfdb18895aca6  # v6
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          configuration: ".github/release-changelog-config.json"
+          configuration: "release-changelog-config.json"
           fromTag: ${{ steps.previoustag.outputs.tag }}
           toTag: ${{ github.sha }}
 
@@ -151,7 +159,7 @@ jobs:
           VERSION: ${{ steps.env.outputs.version }}
           TAG: ${{ steps.env.outputs.tag }}
         run: |
-          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" >/tmp/releases.json
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" >/tmp/releases.json
           for tag in "${TAG}" "${VERSION}-draft"; do
             jq -j --arg tag "${tag}" \
               'first(.[] | select(.draft and .tag_name == $tag)) | .body // ""' \
@@ -712,7 +720,8 @@ jobs:
       # the next release starts with empty highlights files
       - name: Archive highlights
         run: |
-          python3 scripts/release-notes.py archive "${{ needs.release_draft.outputs.version }}"
+          python3 scripts/release-notes.py archive \
+            "${{ needs.release_draft.outputs.version }}" "${{ github.sha }}"
 
       - name: Show git diffs
         shell: bash
