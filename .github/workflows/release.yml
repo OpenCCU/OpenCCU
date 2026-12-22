@@ -493,8 +493,9 @@ jobs:
       - name: Download all workflow artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
 
-      # only the checksums are changed, so edits made to the draft during the
-      # build are kept
+      # only the checksums are changed, so edits saved during the build are
+      # kept. GitHub offers no conditional update of a release, so do not save
+      # the draft while this step runs (see DEVELOPMENT.md)
       - name: Update release draft
         shell: bash
         env:

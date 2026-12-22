@@ -90,7 +90,7 @@ The text of a release starts with up to 10 highlights for normal users, importan
    - uploads a new release Helm chart using the `OCCU_VERSION` (3.XX.YY) as version. NOTE: after this point the Kubernetes users will get the update right away!
    - bumps all public version references in `release/LATEST-VERSION.js`, `helm/openccu/Chart.yaml`, `release/rpi-imager.json` and `home-assistant-addon/config.yaml`.
    - substitutes all SHA256 checksums in the release draft with the actual binary sha256 checksums.
-11. While the draft is being built, the release readme can be updated from the GitHub WebUI (replace the placeholders `XXXXX` of the kind of the release and of the forum link)
+11. While the draft is being built, the release readme can be updated from the GitHub WebUI (replace the placeholders `XXXXX` of the kind of the release and of the forum link). Save your edits before the job "Update checksums" starts or reload the page after it has finished: an edit page opened before and saved later overwrites the checksums, and an edit saved while the job runs can get lost. In the first case run this job again.
 12. Once the build run has completed and all binaries are uploaded to the release draft the typical release archives + images should appear in the release draft assets section.
 13. Verify everything and click "Publish" to finally publish the release
 14. Update `openccu.de` and make sure to set the new released version in the update server on openccu.de so that every existing user will get a notification.

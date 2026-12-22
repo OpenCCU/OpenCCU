@@ -331,6 +331,9 @@ class DraftTest(unittest.TestCase):
         self.assertEqual(count, len(names))
         self.assertEqual(text.count("a" * 64), len(names))
         self.assertNotIn("XSHA", text)
+        self.assertEqual(rn.without_checksum(text, [manifest("a")]), [])
+        self.assertEqual(rn.without_checksum(text, [manifest("b")]), names)
+        self.assertEqual(rn.without_checksum(self.text, [manifest("a")]), names)
         # a repeated build replaces the former checksums
         text, count = rn.enter_checksums(text, [manifest("b")])
         self.assertEqual((count, text.count("b" * 64)), (len(names),) * 2)

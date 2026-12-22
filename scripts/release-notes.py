@@ -472,6 +472,16 @@ def enter_checksums(text, manifests):
     return text, count
 
 
+def without_checksum(text, manifests):
+    """Return the linked files whose checksum in the text is not one of the
+    manifests: still a placeholder or left over from another build."""
+    known = {tuple(line.split()[1:]) for manifest in manifests
+             for line in manifest.splitlines()}
+    return [name for name, checksum in re.findall(
+                r"\]\([^)\s]*/([^)\s/]+)\)[^\n]*?SHA256:\s*([^\s<]+)", text)
+            if not known & {(checksum, name), (checksum, "*" + name)}]
+
+
 def candidates(found):
     """Return the list of the issues and pull requests with the label
     "highlight" (items of the GitHub search), as Markdown."""
@@ -589,13 +599,12 @@ def main():
                       read_highlights("en", args.previous_tag),
                       args.reset_checksums), end="")
     elif args.command == "checksums":
-        text, count = enter_checksums(
-            args.text.read_text(encoding="utf-8"),
-            [m.read_text(encoding="utf-8") for m in args.manifests])
+        manifests = [m.read_text(encoding="utf-8") for m in args.manifests]
+        text, count = enter_checksums(args.text.read_text(encoding="utf-8"), manifests)
         args.text.write_text(text, encoding="utf-8")
         print(f"{count} checksums entered")
-        for missing in re.findall(r"XSHA\S+?X(?=<)", text):
-            print(f"::warning::no checksum for {missing}")
+        for name in without_checksum(text, manifests):
+            print(f"::warning::the checksum of {name} is not one of this build")
     elif args.command == "candidates":
         print(candidates(json.loads(args.items.read_text(encoding="utf-8"))))
 
