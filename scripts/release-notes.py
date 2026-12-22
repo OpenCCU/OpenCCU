@@ -10,17 +10,16 @@ Usage: scripts/release-notes.py <command> [options]
   refresh     print an edited release text with its missing highlights added
   checksums   enter the checksums of the built files into a release text
   candidates  print a list of possible highlights (Markdown)
-  archive     store the highlights of a release and start new ones
 
 The highlights are written by hand, in English for the release page and in
-English and German for the update dialog:
+English and German for the update dialog, into
 
-  .github/release-highlights/next.<lang>.md       of the coming release
-  .github/release-highlights/<version>.<lang>.md  of a former release
-  .github/release-highlights/template.<lang>.md   empty file to start with
+  .github/release-highlights/next.<lang>.md
 
-A file which only holds the word "none" belongs to a release without
-highlights. The list of all changes below the highlights is made of the pull
+which only holds the word "none" for a release without highlights. They stay
+there after the release until those of the next one replace them: highlights
+which are unchanged since the previous release (--previous-tag) count as not
+written yet. The list of all changes below the highlights is made of the pull
 requests of OpenCCU (release-changelog-builder-action) and the changelogs of
 the OpenCCU-Base components (scripts/openccu-base-changes.py):
 
@@ -36,7 +35,6 @@ import importlib.util
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 
@@ -147,18 +145,44 @@ def parse_highlights(text):
     return {k: [link_references(i) for i in v] for k, v in result.items()}
 
 
-def read_highlights(language, version=None, directory=HIGHLIGHTS):
-    """Return the parsed highlights of a version, which are those of the
-    coming release unless they are archived already (repeated build)."""
-    path = directory / f"{version}.{language}.md"
-    if not version or not path.exists():
-        path = directory / f"next.{language}.md"
-    if not path.exists():
-        return None
+def released_text(language, tag):
+    """Return the text of the highlights file of a released version, empty if
+    it had none yet."""
+    subprocess.run(["git", "rev-parse", "--quiet", "--verify",
+                    f"{tag}^{{commit}}"], cwd=ROOT, check=True,
+                   stdout=subprocess.DEVNULL)
+    path = (HIGHLIGHTS / f"next.{language}.md").relative_to(ROOT)
+    return subprocess.run(["git", "show", f"{tag}:{path}"], cwd=ROOT,
+                          check=False, capture_output=True,
+                          encoding="utf-8").stdout
+
+
+def without_comments(text):
+    """Return the text of a highlights file without its instructions."""
+    return COMMENT_RE.sub("", text).strip()
+
+
+def current_highlights(language, text, released=""):
+    """Return the parsed highlights of the coming release or None if they are
+    still those of the previous one (text of its file)."""
     try:
-        return parse_highlights(path.read_text(encoding="utf-8"))
+        found = parse_highlights(text)
     except ValueError as error:
-        raise ValueError(f"{path.name}: {error}") from None
+        raise ValueError(f"next.{language}.md: {error}") from None
+    if without_comments(text) != without_comments(released):
+        return found
+    if found == "none":
+        print("::warning::no highlights (\"none\") as in the previous release",
+              file=sys.stderr)
+        return found
+    return None
+
+
+def read_highlights(language, previous_tag=None):
+    """Return the parsed highlights of the release after previous_tag."""
+    return current_highlights(
+        language, (HIGHLIGHTS / f"next.{language}.md").read_text("utf-8"),
+        released_text(language, previous_tag) if previous_tag else "")
 
 
 def references(item):
@@ -170,7 +194,7 @@ def references(item):
 
 def check_highlights(found):
     """Return the problems of {language: parsed highlights}."""
-    states = {lang: "none" if h == "none" else "empty" if h is None else "text"
+    states = {lang: "none" if h == "none" else "not written yet" if h is None else "text"
               for lang, h in found.items()}
     if len(set(states.values())) > 1:
         return ["the languages differ: " +
@@ -466,39 +490,6 @@ def candidates(found):
     return "\n".join(parts)
 
 
-def archive(version, built, directory=HIGHLIGHTS):
-    """Store the highlights a release was built with ({language: text of
-    next.<language>.md}) as those of version and start with empty files.
-    Nothing is changed if version is archived already (repeated build), and
-    the files of all languages are kept if one was edited since the build, as
-    they have to match."""
-    if any((directory / f"{version}.{lang}.md").exists() for lang in LANGUAGES):
-        print(f"The highlights of {version} are archived already")
-        return
-    built = {lang: text for lang, text in built.items()
-             if parse_highlights(text) is not None}
-    for lang, text in built.items():
-        (directory / f"{version}.{lang}.md").write_text(
-            COMMENT_RE.sub("", text).strip() + "\n", encoding="utf-8")
-    changed = [f"next.{lang}.md" for lang, text in built.items()
-               if (directory / f"next.{lang}.md").read_text("utf-8") != text]
-    if changed:
-        print(f"::warning::{', '.join(changed)} changed during the build: the "
-              "files of all languages are kept, remove the highlights of the "
-              "release from them")
-        return
-    for lang in built:
-        shutil.copyfile(directory / f"template.{lang}.md",
-                        directory / f"next.{lang}.md")
-
-
-def show_file(revision, path):
-    """Return the text of a file of this repository at a revision."""
-    return subprocess.run(
-        ["git", "show", f"{revision}:{path.relative_to(ROOT)}"], cwd=ROOT,
-        check=True, capture_output=True, encoding="utf-8").stdout
-
-
 # --- commands ------------------------------------------------------------
 
 def parse_arguments():
@@ -508,27 +499,28 @@ def parse_arguments():
     commands = parser.add_subparsers(dest="command", required=True)
 
     command = commands.add_parser("check")
-    command.add_argument("--version", help="check those of this version")
+    command.add_argument("--previous-tag",
+                         help="refuse those of this release")
     command.add_argument("--required", action="store_true",
                          help="fail if no highlights were written yet")
 
     for name in ("notes", "dialog"):
         command = commands.add_parser(name)
         command.add_argument("--version", required=True)
+        command.add_argument("--previous-tag", required=True)
         command.add_argument("--changelog", required=True, type=Path,
                              help="pull requests by category (Markdown)")
         command.add_argument("--base-dir", default="openccu-base")
         command.add_argument("--base-old", default="")
         command.add_argument("--base-new", default="")
         if name == "notes":
-            command.add_argument("--previous-tag", required=True)
             command.add_argument("--limit", type=int, default=120000,
                                  help="GitHub limits a text to 125000")
         else:
             command.add_argument("--output-dir", required=True, type=Path)
 
     command = commands.add_parser("refresh")
-    command.add_argument("--version", required=True)
+    command.add_argument("--previous-tag", required=True)
     command.add_argument("--reset-checksums", action="store_true",
                          help="for a text taken from the draft of a test run")
     command.add_argument("text", type=Path)
@@ -539,24 +531,24 @@ def parse_arguments():
 
     command = commands.add_parser("candidates")
     command.add_argument("items", type=Path, help="JSON list")
-
-    command = commands.add_parser("archive")
-    command.add_argument("version")
-    command.add_argument("revision", help="commit the release was built from")
     return parser.parse_args()
 
 
 def run_check(args):
     """Check the highlights files, see check_highlights()."""
     try:
-        found = {lang: read_highlights(lang, args.version) for lang in LANGUAGES}
+        found = {lang: read_highlights(lang, args.previous_tag)
+                 for lang in LANGUAGES}
         problems = check_highlights(found)
     except ValueError as error:
         problems = [str(error)]
         found = {}
     if not problems and None in found.values():
-        text = ("no highlights in .github/release-highlights/next.*.md yet "
+        text = ("no highlights of the coming release in "
+                ".github/release-highlights/next.*.md yet "
                 "(\"none\" for a release without highlights)")
+        if args.previous_tag:
+            text += f", they are empty or still those of {args.previous_tag}"
         if args.required:
             problems.append(text)
         else:
@@ -580,18 +572,18 @@ def main():
         if args.command == "notes":
             values = {"VERSION": args.version, "PREVIOUS_TAG": args.previous_tag}
             print(render_notes(TEMPLATE.read_text(encoding="utf-8"), values,
-                               read_highlights("en", args.version), categories,
-                               components, args.limit), end="")
+                               read_highlights("en", args.previous_tag),
+                               categories, components, args.limit), end="")
             return
         args.output_dir.mkdir(parents=True, exist_ok=True)
         for lang in LANGUAGES:
             (args.output_dir / f"changelog-summary.{lang}.html").write_text(
                 render_dialog(lang, args.version,
-                              read_highlights(lang, args.version), categories,
-                              components), encoding="ascii")
+                              read_highlights(lang, args.previous_tag),
+                              categories, components), encoding="ascii")
     elif args.command == "refresh":
         print(refresh(args.text.read_text(encoding="utf-8"),
-                      read_highlights("en", args.version),
+                      read_highlights("en", args.previous_tag),
                       args.reset_checksums), end="")
     elif args.command == "checksums":
         text, count = enter_checksums(
@@ -603,10 +595,6 @@ def main():
             print(f"::warning::no checksum for {missing}")
     elif args.command == "candidates":
         print(candidates(json.loads(args.items.read_text(encoding="utf-8"))))
-    elif args.command == "archive":
-        archive(args.version, {
-            lang: show_file(args.revision, HIGHLIGHTS / f"next.{lang}.md")
-            for lang in LANGUAGES})
 
 
 if __name__ == "__main__":

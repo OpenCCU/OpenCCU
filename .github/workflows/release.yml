@@ -71,19 +71,19 @@ jobs:
             echo "tag=${OCCU_VERSION}.${BUILD_DATE}" >> $GITHUB_OUTPUT
           fi
 
-      # highlights of this release (.github/release-highlights): a real build
-      # must not start without them
-      - name: Check highlights
-        shell: bash
-        env:
-          VERSION: ${{ steps.env.outputs.version }}
-          REQUIRED: ${{ github.event.inputs.test_workflow != 'true' && '--required' || '' }}
-        run: |
-          python3 scripts/release-notes.py check --version "${VERSION}" ${REQUIRED}
-
       - name: Get previous tag
         id: previoustag
         uses: WyriHaximus/github-action-get-previous-tag@83f26fea93bc7efcbca2eb5591f5eaaf66b8f206  # v2.1.0
+
+      # highlights of this release (.github/release-highlights): a real build
+      # must not start without them or with those of the previous release
+      - name: Check highlights
+        shell: bash
+        env:
+          PREVIOUS_TAG: ${{ steps.previoustag.outputs.tag }}
+          REQUIRED: ${{ github.event.inputs.test_workflow != 'true' && '--required' || '' }}
+        run: |
+          python3 scripts/release-notes.py check --previous-tag "${PREVIOUS_TAG}" ${REQUIRED}
 
       # The OpenCCU-Base revisions of the previous and of this release, for the
       # changes of its components (scripts/openccu-base-changes.py)
@@ -141,10 +141,10 @@ jobs:
           BASE_NEW: ${{ steps.base.outputs.new }}
         run: |
           printf '%s\n' "${CHANGELOG}" >/tmp/changelog.md
-          COMMON=(--version "${VERSION}" --changelog /tmp/changelog.md
+          COMMON=(--version "${VERSION}" --previous-tag "${PREVIOUS_TAG}"
+                  --changelog /tmp/changelog.md
                   --base-dir openccu-base --base-old "${BASE_OLD}" --base-new "${BASE_NEW}")
-          python3 scripts/release-notes.py notes "${COMMON[@]}" \
-            --previous-tag "${PREVIOUS_TAG}" >/tmp/release-template.md
+          python3 scripts/release-notes.py notes "${COMMON[@]}" >/tmp/release-template.md
           python3 scripts/release-notes.py dialog "${COMMON[@]}" \
             --output-dir /tmp/changelog-summary
           echo "Release notes: $(wc -c < /tmp/release-template.md) characters"
@@ -157,6 +157,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_USER_PAT }}
           VERSION: ${{ steps.env.outputs.version }}
+          PREVIOUS_TAG: ${{ steps.previoustag.outputs.tag }}
           TAG: ${{ steps.env.outputs.tag }}
         run: |
           gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" >/tmp/releases.json
@@ -168,7 +169,7 @@ jobs:
               echo "::notice::Keeping the text of the existing draft ${tag}"
               # the checksums of a test run are not those of the real build
               [[ "${tag}" == "${TAG}" ]] && RESET="" || RESET="--reset-checksums"
-              python3 scripts/release-notes.py refresh --version "${VERSION}" ${RESET} \
+              python3 scripts/release-notes.py refresh --previous-tag "${PREVIOUS_TAG}" ${RESET} \
                 /tmp/draft.md >/tmp/release-template.md
               break
             fi
@@ -717,12 +718,6 @@ jobs:
           sed -i "s/^\(appVersion:\)\(.*\)/\1 ${VERSION}/" helm/openccu/Chart.yaml
           sed -i "s|- Release of .*|- Release of ${VERSION} (https://github.com/OpenCCU/OpenCCU/releases/tag/${VERSION})|" helm/openccu/Chart.yaml
 
-      # the next release starts with empty highlights files
-      - name: Archive highlights
-        run: |
-          python3 scripts/release-notes.py archive \
-            "${{ needs.release_draft.outputs.version }}" "${{ github.sha }}"
-
       - name: Show git diffs
         shell: bash
         run: |
@@ -735,8 +730,7 @@ jobs:
           git config user.name "github-actions"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git pull --rebase --autostash
-          git add .github/release-highlights
-          git diff HEAD --quiet || git commit -a -m "release bump [${{ needs.release_draft.outputs.version }}]"
+          git diff --quiet || git commit -a -m "release bump [${{ needs.release_draft.outputs.version }}]"
           git push origin HEAD:master
 
   helm:

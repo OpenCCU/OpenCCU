@@ -120,9 +120,9 @@ which checks you ran and which you could not run.
   (`&uuml;`, `&Auml;`, …), never as raw non-ASCII characters.
 - The highlights of the coming release are `.github/release-highlights/next.en.md`
   and `next.de.md` (same items in both, German with real umlauts). Check them
-  with `python3 scripts/release-notes.py check`. The release workflow archives
-  them as `<version>.<lang>.md`; `release/updatepkg/*/EULA.*` get their content
-  during the build.
+  with `python3 scripts/release-notes.py check`. They stay
+  there until those of the next release replace them;
+  `release/updatepkg/*/EULA.*` get their content during the build.
 - Do not touch release-managed files, which the release workflow bumps:
   `release/LATEST-VERSION.js`, `release/rpi-imager.json`, the version in
   `helm/openccu/Chart.yaml`, and `home-assistant-addon/config.yaml`. Development

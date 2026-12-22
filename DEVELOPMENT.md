@@ -69,12 +69,12 @@ OCI packages require a secret to be uploaded `CR_PAT`. See GitHub [instructions(
 
 The text of a release starts with up to 10 highlights for normal users, important fixes and hints for the update, followed by the collapsed list of all changes. The update dialog of the WebUI shows the same highlights in the language of the user. `scripts/release-notes.py` creates both from
 
-- `.github/release-highlights/next.en.md` and `next.de.md`: the highlights, written by hand (the files explain how),
+- `.github/release-highlights/next.en.md` and `next.de.md`: the highlights, written by hand (the files explain how). They stay there after the release until you replace them by those of the next one,
 - the merged pull requests of this repository and the changelogs of the OpenCCU-Base components: the list of all changes.
 
 1. During the development, give issues and pull requests that might become a highlight the label `highlight` (in this repository or in OpenCCU-Base).
 2. To prepare a draft release, go into the [Release Build](https://github.com/OpenCCU/OpenCCU/actions?query=workflow%3A%22Release+Build%22) action and run it with "Test workflow (dry-run)?" enabled and the upcoming release date in the "Release date override" setting. The release draft `<version>-draft` then contains the list of all changes, and the summary of the workflow run lists the issues and pull requests with the label `highlight`.
-3. Write the highlights in both languages into `next.en.md` and `next.de.md`, check them with `python3 scripts/release-notes.py check` and merge them. For a small release without highlights, both files only contain the word `none`. The real build fails right at its start if there are no highlights yet.
+3. Write the highlights in both languages into `next.en.md` and `next.de.md` instead of those of the previous release, check them with `python3 scripts/release-notes.py check` and merge them. For a small release without highlights, both files only contain the word `none`. The real build fails right at its start if both files are unchanged since the previous release; two releases with `none` in a row only cause a warning. Do not write the highlights of the next release before the current one is published.
 4. Make sure that the `config.yaml` file in the `home-assistant-addon-dev` vs. `home-assistant-addon` top-level directories have all latest development changes merged. You can use the following diff command to analyze:
    `diff -u home-assistant-addon-dev/config.yaml home-assistant-addon/config.yaml`
 5. Go to [_Actions_ -> _Release Build_](https://github.com/OpenCCU/OpenCCU/actions?query=workflow%3A%22Release+Build%22)
@@ -89,7 +89,6 @@ The text of a release starts with up to 10 highlights for normal users, importan
    - uploads the container with `latest` as tag - NOTE: after this step OCI users using latest will get the update right away!
    - uploads a new release Helm chart using the `OCCU_VERSION` (3.XX.YY) as version. NOTE: after this point the Kubernetes users will get the update right away!
    - bumps all public version references in `release/LATEST-VERSION.js`, `helm/openccu/Chart.yaml`, `release/rpi-imager.json` and `home-assistant-addon/config.yaml`.
-   - stores the highlights as `.github/release-highlights/<version>.<lang>.md` and starts new `next.<lang>.md` files.
    - substitutes all SHA256 checksums in the release draft with the actual binary sha256 checksums.
 11. While the draft is being built, the release readme can be updated from the GitHub WebUI (replace the placeholders `XXXXX` of the kind of the release and of the forum link)
 12. Once the build run has completed and all binaries are uploaded to the release draft the typical release archives + images should appear in the release draft assets section.

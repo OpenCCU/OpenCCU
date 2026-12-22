@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Check the text of a release and the summary of the update dialog made by
 scripts/release-notes.py."""
+import contextlib
 import importlib.util
+import io
 from pathlib import Path
 import re
-import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.dont_write_bytecode = True
@@ -104,9 +107,7 @@ class HighlightsTest(unittest.TestCase):
         self.assertIn("XXXXX", rn.render_highlights(None))
 
     def test_states(self):
-        for language in rn.LANGUAGES:
-            template = rn.HIGHLIGHTS / f"template.{language}.md"
-            self.assertIsNone(rn.parse_highlights(template.read_text("utf-8")))
+        self.assertIsNone(rn.parse_highlights("<!-- x -->\n## ⭐ Highlights\n"))
         self.assertEqual(rn.parse_highlights("<!-- x -->\nNone\n"), "none")
         for text in ("## Other\n", "text\n", "## ⭐ Highlights\n\ntext\n"):
             self.assertRaises(ValueError, rn.parse_highlights, text)
@@ -144,54 +145,54 @@ class HighlightsTest(unittest.TestCase):
         many = "## ⭐ Highlights\n" + "- item (#1)\n" * 11
         self.assertIn("11 highlights", self.problems(many, many)[0])
 
-    def test_archived_highlights_are_valid(self):
-        versions = {p.name[:-len(".en.md")]
-                    for p in rn.HIGHLIGHTS.glob("[0-9]*.en.md")}
-        self.assertIn("3.89.15.20261222", versions)
-        for version in versions:
-            found = {lang: rn.read_highlights(lang, version)
-                     for lang in rn.LANGUAGES}
-            self.assertEqual(rn.check_highlights(found), [], version)
+    def test_files_are_valid(self):
+        found = {lang: rn.read_highlights(lang) for lang in rn.LANGUAGES}
+        self.assertEqual(rn.check_highlights(found), [])
 
-    def test_archive(self):
+    def test_highlights_of_the_previous_release(self):
+        written = rn.parse_highlights(EN)
+        self.assertEqual(rn.current_highlights("en", EN), written)
+        self.assertEqual(rn.current_highlights("en", EN, "none"), written)
+        # unchanged since the release, also with other instructions
+        self.assertIsNone(rn.current_highlights("en", EN, EN))
+        self.assertIsNone(rn.current_highlights("en", "<!-- x -->\n" + EN, EN))
+        # two small releases in a row
+        with contextlib.redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(rn.current_highlights("en", "none", "none"), "none")
+        self.assertIn("::warning::", output.getvalue())
+        # only one language was written
+        self.assertIn("de: not written yet", rn.check_highlights({
+            "en": written, "de": rn.current_highlights("de", DE, DE)})[0])
+        with self.assertRaisesRegex(ValueError, "next.en.md: unknown heading"):
+            rn.current_highlights("en", "## Other\n")
+
+    def test_released_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            for name in ("template.en.md", "template.de.md"):
-                shutil.copy(rn.HIGHLIGHTS / name, tmp)
-                shutil.copy(rn.HIGHLIGHTS / name,
-                            tmp / name.replace("template", "next"))
-            empty = {lang: (tmp / f"next.{lang}.md").read_text("utf-8")
-                     for lang in rn.LANGUAGES}
-            built = {"en": EN, "de": DE}
-            rn.archive("1.0", empty, tmp)
-            self.assertFalse((tmp / "1.0.en.md").exists())
-            (tmp / "next.en.md").write_text(EN, "utf-8")
-            (tmp / "next.de.md").write_text(DE, "utf-8")
-            rn.archive("1.1", built, tmp)
-            self.assertIsNone(rn.read_highlights("en", "1.2", tmp))
-            # a repeated build finds the archived ones
-            self.assertEqual(rn.read_highlights("en", "1.1", tmp),
-                             rn.parse_highlights(EN))
-            self.assertNotIn("<!--", (tmp / "1.1.en.md").read_text("utf-8"))
-            # repeated, the highlights of the next release are kept
-            (tmp / "next.en.md").write_text("none", "utf-8")
-            rn.archive("1.1", {"en": "none", "de": "none"}, tmp)
-            self.assertEqual(rn.read_highlights("en", "1.1", tmp),
-                             rn.parse_highlights(EN))
-            self.assertEqual(rn.read_highlights("en", None, tmp), "none")
-            # as well as those changed during the build
-            rn.archive("1.2", built, tmp)
-            self.assertEqual(rn.read_highlights("en", "1.2", tmp),
-                             rn.parse_highlights(EN))
-            self.assertEqual(rn.read_highlights("en", None, tmp), "none")
-            # and the other language, which has to match
-            (tmp / "next.en.md").write_text(EN.replace("Sort", "Move"), "utf-8")
-            (tmp / "next.de.md").write_text(DE, "utf-8")
-            rn.archive("1.3", built, tmp)
-            self.assertEqual((tmp / "next.de.md").read_text("utf-8"), DE)
-            self.assertEqual(rn.check_highlights(
-                {lang: rn.read_highlights(lang, None, tmp)
-                 for lang in rn.LANGUAGES}), [])
+
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x",
+                                "-c", "commit.gpgsign=false",
+                                "-c", "tag.gpgsign=false", *args],
+                               cwd=tmp, check=True, capture_output=True)
+
+            git("init", "-q")
+            git("commit", "-q", "--allow-empty", "-m", "x")
+            git("tag", "1.0")
+            path = tmp / ".github/release-highlights/next.de.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(DE, "utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "x")
+            git("tag", "1.1")
+            with mock.patch.multiple(rn, ROOT=tmp, HIGHLIGHTS=path.parent):
+                self.assertEqual(rn.released_text("de", "1.0"), "")
+                self.assertEqual(rn.released_text("de", "1.1"), DE)
+                self.assertEqual(rn.read_highlights("de", "1.0"),
+                                 rn.parse_highlights(DE))
+                self.assertIsNone(rn.read_highlights("de", "1.1"))
+                self.assertRaises(subprocess.CalledProcessError,
+                                  rn.released_text, "de", "1.2")
 
 
 class ChangesTest(unittest.TestCase):
