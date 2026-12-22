@@ -92,8 +92,8 @@ class OpenccuBaseChangesTest(unittest.TestCase):
         text = self.render()
         self.assertIn("- fix the setters BreakOnRestart(value) of a rule destination "
                       "leaving an extra value on the internal stack "
-                      "([OpenCCU#4722](https://github.com/OpenCCU/OpenCCU/issues/4722), "
-                      f"[Details]({URL}/blob/3.89.14/src/ReGaHss/CHANGELOG.md))",
+                      f"[…]({URL}/blob/3.89.14/src/ReGaHss/CHANGELOG.md) "
+                      "([OpenCCU#4722](https://github.com/OpenCCU/OpenCCU/issues/4722))",
                       text)
         self.assertIn(f"([OpenCCU-Base#294]({URL}/pull/294))", text)
 
@@ -114,7 +114,7 @@ class OpenccuBaseChangesTest(unittest.TestCase):
                              URL, "new")
         return body["ReGaHss"]
 
-    def test_entries_without_public_change_link_to_their_changelog_lines(self):
+    def test_ellipsis_links_to_the_changelog_lines(self):
         regahss = "https://github.com/OpenCCU/ReGaHss/pull"
         link = f"{URL}/blob/new/src/ReGaHss/CHANGELOG.md?plain=1"
         self.assertEqual(self.lines_of(f"""## R1 (2026-12-19)
@@ -128,12 +128,16 @@ class OpenccuBaseChangesTest(unittest.TestCase):
   [OpenCCU/OpenCCU#5](https://github.com/OpenCCU/OpenCCU/issues/5))
 
 * fix four. (cf. [OpenCCU/OpenCCU-Base#6]({URL}/pull/6))
+* {"long " * 30}text. ([OpenCCU/OpenCCU-Base#7]({URL}/pull/7))
+* log it (`a: b`). ([#93]({regahss}/93))
 """), [
-            f"- fix one ([Details]({link}#L3-L6))",
-            f"- fix two ([Details]({link}#L7-L7))",
-            "- fix three ([OpenCCU#5](https://github.com/OpenCCU/OpenCCU/issues/5), "
-            f"[Details]({link}#L8-L9))",
-            f"- fix four ([OpenCCU-Base#6]({URL}/pull/6))"])
+            f"- fix one […]({link}#L3-L6)",
+            f"- fix two […]({link}#L7-L7)",
+            f"- fix three […]({link}#L8-L9) "
+            "([OpenCCU#5](https://github.com/OpenCCU/OpenCCU/issues/5))",
+            f"- fix four ([OpenCCU-Base#6]({URL}/pull/6))",
+            f"- {'long ' * 24}[…]({link}#L12-L12) ([OpenCCU-Base#7]({URL}/pull/7))",
+            f"- log it […]({link}#L13-L13)"])
 
     def test_discussions_are_kept(self):
         for url in ("https://github.com/orgs/OpenCCU/discussions/4932",

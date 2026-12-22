@@ -16,9 +16,9 @@ linked at the end of the entry and the GitHub user names of its authors:
   - fix a request to the radio module getting the answer of another one ([OpenCCU-Base#282](...), @jens-maus)
 
 Links to the non-public repositories of OpenCCU (ReGaHss) are left out, as
-readers cannot open them. An entry without a link to a public pull request or
-commit gets a link to its lines in the changelog instead ("Details"), where
-the change is described in full.
+readers cannot open them. The "…" of a shortened entry links to its lines in
+the changelog, where the change is described in full; an entry without a link
+to a public pull request or commit always gets such a "…".
 
 If the category does not fit into <limit> characters, the entries of the
 components with the most text are replaced by one line with a link to their
@@ -179,7 +179,7 @@ def summarize(text):
             cut = text.rfind(" ", 0, MAX_SUMMARY)
         text = text[:cut].rstrip(" ,") + " …"
     if text.count("`") % 2:
-        text = text[:text.rfind("`")].rstrip(" ,") + " …"
+        text = text[:text.rfind("`")].rstrip(" ,(") + " …"
     return text, links, authors
 
 
@@ -207,8 +207,9 @@ def groups(markdown, changelogs, url, new):
     found, versions = entries(markdown)
     for component, text in found:
         summary, links, authors = summarize(text)
-        if not any(shows_change(link) for _, link in links):
-            links.append(("Details", details_url(component, text, changelogs, url, new)))
+        if summary.endswith(" …") or not any(shows_change(link) for _, link in links):
+            details = details_url(component, text, changelogs, url, new)
+            summary = f"{summary.removesuffix(' …')} […]({details})"
         refs = ", ".join([f"[{label}]({url})" for label, url in links]
                          + [f"@{a}" for a in authors])
         line = f"- {summary}" + (f" ({refs})" if refs else "")
