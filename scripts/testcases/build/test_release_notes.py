@@ -103,7 +103,7 @@ class HighlightsTest(unittest.TestCase):
         self.assertIn("\n2. **Fewer", text)
         self.assertIn("\n### ⚠️ Before you update\n\n- Some", text)
         self.assertNotIn("Important fixes", text)
-        self.assertEqual(rn.render_highlights("none"), "")
+        self.assertRegex(rn.render_highlights("none"), r"^<!--.*-->\n\n$")
         self.assertIn("XXXXX", rn.render_highlights(None))
 
     def test_states(self):
@@ -310,6 +310,11 @@ class DraftTest(unittest.TestCase):
             self.assertIn("1. **Sort programs", result)
             self.assertNotIn(rn.PLACEHOLDER, result)
         self.assertEqual(rn.refresh(edited, None), edited)
+        # a test run before those of the previous release ("none") are replaced
+        without = rn.refresh(edited, "none")
+        self.assertNotIn("⭐", without)
+        self.assertEqual(rn.refresh(without, "none"), without)
+        self.assertEqual(rn.refresh(without, found), rn.refresh(edited, found))
         # highlights which are there already are not touched
         own = rn.refresh(edited, found).replace("Sort programs", "My text")
         self.assertEqual(rn.refresh(own, found), own)

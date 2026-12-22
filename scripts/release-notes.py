@@ -68,6 +68,8 @@ DIALOG_TEXTS = {
            "details": "Alle Änderungen im Detail:",
            "page": "Release-Seite auf GitHub"}}
 PLACEHOLDER = f"{TITLES['highlights']}\n\nXXXXX\n"
+# invisible, for highlights written after a draft was created with "none"
+NO_HIGHLIGHTS = "<!-- no highlights -->\n"
 
 BASE_AREA = "🧩 OpenCCU-Base"
 # the ReGaHss changelog of the releases up to 3.89.15 names no authors
@@ -229,7 +231,7 @@ def check_highlights(found):
 def render_highlights(highlights):
     """Return the highlights as Markdown for the release page."""
     if highlights == "none":
-        return ""
+        return NO_HIGHLIGHTS + "\n"
     if highlights is None:
         return PLACEHOLDER + "\n"
     parts = []
@@ -448,7 +450,8 @@ def refresh(text, highlights, reset_checksums=False):
         text = re.sub(r"(\]\([^)\s]*/([^)\s/]+)\)[^\n]*?SHA256:\s*)[^\s<]+",
                       r"\g<1>XSHA\g<2>X", text)
     if highlights is not None:
-        text = text.replace(PLACEHOLDER + "\n", render_highlights(highlights))
+        for missing in (PLACEHOLDER, NO_HIGHLIGHTS):
+            text = text.replace(missing + "\n", render_highlights(highlights))
     return text
 
 
