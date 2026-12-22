@@ -4,8 +4,8 @@
 #
 ################################################################################
 
-OPENCCU_BASE_VERSION = e60b5cfac51759f53f2c6a2f39057f3304bc8f68
-OPENCCU_BASE_COMPAT_VERSION = 3.89.15
+OPENCCU_BASE_VERSION = 26b0a7782522ea932b212dab1b687ce9a34c471d
+OPENCCU_BASE_COMPAT_VERSION = 3.89.16
 OPENCCU_BASE_SITE = https://github.com/OpenCCU/OpenCCU-Base
 OPENCCU_BASE_SITE_METHOD = git
 OPENCCU_BASE_LICENSE = HMSL-2.0, Apache-2.0 (WebUI), \
