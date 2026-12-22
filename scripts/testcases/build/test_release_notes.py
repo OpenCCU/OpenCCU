@@ -124,6 +124,13 @@ class HighlightsTest(unittest.TestCase):
         for other in ("OpenCCU-Base#415", "#414"):
             self.assertIn("different issues", self.problems(
                 EN, DE.replace("OpenCCU-Base#414", other))[0])
+        # links to a comment name the issue or pull request as well
+        comment = f"[#%d]({URL}/pull/%d#issuecomment-1)"
+        self.assertEqual(self.problems(
+            EN, DE.replace("OpenCCU-Base#414", comment % (414, 414))), [])
+        self.assertIn("different issues", self.problems(
+            EN.replace(f"{URL}/pull/414", f"{URL}/pull/414#issuecomment-2"),
+            DE.replace("OpenCCU-Base#414", comment % (415, 415)))[0])
         self.assertIn("different number of items",
                       self.problems(EN, DE.split("### ")[0])[0])
         many = "## ⭐ Highlights\n" + "- item (#1)\n" * 11

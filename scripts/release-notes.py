@@ -85,7 +85,8 @@ SHORT_REF_RE = re.compile(r"(?<![\w/\[&#-])(OpenCCU(?:-Base)?)?#(\d+)\b")
 NUMBER_LINK_RE = re.compile(r"\[#\d+\]\((https://github\.com/[^)\s]*)\)")
 # "owner/repo", number: an issue address may stand for a pull request
 REFERENCE_RE = re.compile(
-    r"\]\(https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)\)")
+    r"\]\(https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)"
+    r"(?:[/?#][^)\s]*)?\)")
 MERGED_RE = re.compile(r"\s*<!--\s*(.*?)\s*-->$")
 NUMBER_GROUP_RE = re.compile(
     r"\s*\(\[#\d+\]\([^)\s]*\)(?:,\s*\[#\d+\]\([^)\s]*\))*\)")
