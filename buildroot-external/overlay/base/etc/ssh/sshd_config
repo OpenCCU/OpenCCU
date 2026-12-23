@@ -59,8 +59,10 @@ AuthorizedKeysFile	.ssh/authorized_keys
 #PasswordAuthentication yes
 PermitEmptyPasswords no
 
-# Change to no to disable s/key passwords
-#ChallengeResponseAuthentication yes
+# OpenSSH is built without PAM, so keyboard-interactive can never succeed.
+# Do not offer it: some clients (e.g. ConnectBot) only try this method then
+# and never ask for the password
+KbdInteractiveAuthentication no
 
 # Kerberos options
 #KerberosAuthentication no
@@ -106,7 +108,8 @@ PermitEmptyPasswords no
 #ChrootDirectory none
 #VersionAddendum none
 Ciphers aes256-ctr,aes192-ctr,aes128-ctr
-MACs hmac-sha2-256,hmac-sha2-512
+# (some clients, e.g. ConnectBot, only offer the encrypt-then-mac variants)
+MACs hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha2-256,hmac-sha2-512
 
 # no default banner path
 #Banner none
