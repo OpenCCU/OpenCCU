@@ -3,6 +3,43 @@ entries:
   openccu:
   - annotations:
       artifacthub.io/changes: |
+        - Release of 3.89.14.20261121 (https://github.com/OpenCCU/OpenCCU/releases/tag/3.89.14.20261121)
+      artifacthub.io/license: Apache-2.0
+      artifacthub.io/links: |
+        - name: Webpage
+          url: https://openccu.de/
+        - name: Documentation
+          url: https://github.com/OpenCCU/OpenCCU/wiki
+    apiVersion: v2
+    appVersion: 3.89.16.20261223
+    created: "2026-12-23T14:17:45.662392132Z"
+    dependencies:
+    - name: common
+      repository: https://bjw-s-labs.github.io/helm-charts/
+      version: 0.2.2
+    description: HomeMatic/homematicIP CCU central based on OpenCCU
+    digest: 9dbf29ca5b21053037e4b88be7614abcf1eb1b6daecf09d8ac322587108f9425
+    home: https://github.com/OpenCCU/OpenCCU
+    icon: https://raw.githubusercontent.com/OpenCCU/OpenCCU/master/home-assistant-addon/icon.png
+    keywords:
+    - smarthome
+    - iot
+    - homematic
+    - central
+    maintainers:
+    - email: mail@jens-maus.de
+      name: Jens Maus
+      url: https://github.com/jens-maus
+    - email: helm@angelnu.com
+      name: Angel Nunez Mencias
+      url: https://github.com/angelnu
+    name: openccu
+    type: application
+    urls:
+    - https://OpenCCU.github.io/OpenCCU/openccu-3.89.16.tgz
+    version: 3.89.16
+  - annotations:
+      artifacthub.io/changes: |
         - Release of 3.89.11.20260919 (https://github.com/OpenCCU/OpenCCU/releases/tag/3.89.11.20260919)
       artifacthub.io/license: Apache-2.0
       artifacthub.io/links: |
@@ -1109,4 +1146,4 @@ entries:
     urls:
     - https://OpenCCU.github.io/OpenCCU/raspberrymatic-3.55.10.tgz
     version: 3.55.10
-generated: "2026-12-23T04:17:11.368200038Z"
+generated: "2026-12-23T14:17:45.659910953Z"
