@@ -1,6 +1,6 @@
 ---
 name: OpenCCU
-version: 3.89.14.20261121
+version: 3.89.16.20261223
 slug: openccu
 image: ghcr.io/openccu/openccu
 arch:
