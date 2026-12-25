@@ -5,6 +5,22 @@
 [[ -e /usr/local/HMLGW ]] && exit 0
 
 jsonfile=/tmp/addon_updates.json
+
+# prints the version an addon offers at its update URL ($1). Nothing is
+# printed if the request fails (e.g. 404 for a missing update script, a
+# timeout or an answer that ends too early) or if the answer is no
+# version, like an HTML page: the WebUI would show it as the new version
+# otherwise. xargs strips the answer and removes quotes around it.
+getWebVersion() {
+  answer=$(/usr/bin/curl -s -f -m 60 "http://localhost${1}") || return
+  version=$(printf '%s\n' "${answer}" | xargs | tr '[:upper:]' '[:lower:]')
+  case "${version}" in
+    *[\<\>\"\\]*) return ;;
+  esac
+  [[ ${#version} -le 64 ]] || return
+  echo "${version}"
+}
+
 if [[ -n "$(ls -A /etc/config/rc.d)" ]]; then
   # write to a temporary file and replace the list at the end, so that
   # CCU.getAddonVersions never reads a partially written list
@@ -20,7 +36,7 @@ if [[ -n "$(ls -A /etc/config/rc.d)" ]]; then
       DVERSION=$(echo "${DINFO}" | grep "Version:" | awk '{print $2}')
       DUPDATESCRIPT=$(echo "${DINFO}" | grep "Update:" | awk '{print $2}')
       if [[ -n "${DUPDATESCRIPT}" ]]; then
-        WEBRESULT=$(/usr/bin/curl -s "http://localhost${DUPDATESCRIPT}" | xargs | tr '[:upper:]' '[:lower:]')
+        WEBRESULT=$(getWebVersion "${DUPDATESCRIPT}")
         if [[ ${first} -eq 1 ]]; then
           first=0
         else
