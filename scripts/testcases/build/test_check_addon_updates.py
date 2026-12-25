@@ -43,18 +43,23 @@ NOT_FOUND = textwrap.dedent("""\
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Answers /addons/<name>/update-check.cgi with server.answers[<name>]."""
+    """Answers /addons/<name>/update-check.cgi with server.answers[<name>].
+
+    An answer is (status, body) or (status, body, announced length of the
+    body): with a length beyond the body the answer ends too early.
+    """
 
     def do_GET(self):  # pylint: disable=invalid-name
         parts = self.path.split("/")
         name = parts[2] if len(parts) > 2 else ""
-        status, body = self.server.answers.get(name, (404, NOT_FOUND))
+        status, body, *length = self.server.answers.get(name, (404, NOT_FOUND))
         data = body.encode()
         self.send_response(status)
         self.send_header("Content-Type", "text/html")
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(length[0] if length else len(data)))
         self.end_headers()
         self.wfile.write(data)
+        self.close_connection = True
 
     def log_message(self, format, *args):  # pylint: disable=redefined-builtin
         pass
@@ -79,7 +84,7 @@ class CheckAddonUpdatesTest(unittest.TestCase):
         self.port = self.server.server_address[1]
 
     def addon(self, name, version="1.0.0", answer=None, update=True):
-        """Installs the addon <name>; <answer> is (status, body) of its update URL."""
+        """Installs the addon <name>; <answer> is the answer of its update URL."""
         script = self.dir / "rc.d" / name
         lines = ["#!/bin/sh", '[ "$1" = "info" ] || exit 0',
                  f'echo "Info: <b>{name}</b>"',
@@ -116,10 +121,13 @@ class CheckAddonUpdatesTest(unittest.TestCase):
         self.addon("outdated", "1.2.3", (200, "1.2.4\n"))
         self.addon("upper", "1.0.0", (200, "  V2.0-Beta1 \r\n"))
         self.addon("unknown", "1.0.0", (200, "n/a"))
+        # quotes around the version are removed, as before
+        self.addon("quoted", "1.0.1", (200, '"1.0.1"\n'))
         self.addon("noupdate", update=False)
         versions, output = self.run_script()
         self.assertEqual(versions, {"current": "1.2.3", "outdated": "1.2.4",
-                                    "upper": "v2.0-beta1", "unknown": "n/a"})
+                                    "upper": "v2.0-beta1", "unknown": "n/a",
+                                    "quoted": "1.0.1"})
         self.assertEqual(sorted(output.splitlines()),
                          ["Update available for outdated (1.2.3 / 1.2.4)",
                           "Update available for upper (1.0.0 / v2.0-beta1)"])
@@ -139,6 +147,14 @@ class CheckAddonUpdatesTest(unittest.TestCase):
                 versions, output = self.run_script()
                 self.assertEqual(versions, {"failing": ""})
                 self.assertEqual(output, "")
+
+    def test_incomplete_answer(self):
+        # the connection ends before the announced end of the answer
+        self.addon("partial", "1.0.0", (200, "1.2", 5))
+        self.addon("good", "1.2.3", (200, "1.2.4"))
+        versions, output = self.run_script()
+        self.assertEqual(versions, {"partial": "", "good": "1.2.4"})
+        self.assertEqual(output, "Update available for good (1.2.3 / 1.2.4)\n")
 
     def test_answer_without_version(self):
         for body in (NOT_FOUND,                          # page instead of a version

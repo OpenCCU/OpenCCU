@@ -7,11 +7,13 @@
 jsonfile=/tmp/addon_updates.json
 
 # prints the version an addon offers at its update URL ($1). Nothing is
-# printed if the request fails (e.g. 404 for a missing update script) or
-# if the answer is no version, like an HTML page: the WebUI would show
-# it as the new version otherwise.
+# printed if the request fails (e.g. 404 for a missing update script, a
+# timeout or an answer that ends too early) or if the answer is no
+# version, like an HTML page: the WebUI would show it as the new version
+# otherwise. xargs strips the answer and removes quotes around it.
 getWebVersion() {
-  version=$(/usr/bin/curl -s -f -m 60 "http://localhost${1}" | xargs | tr '[:upper:]' '[:lower:]')
+  answer=$(/usr/bin/curl -s -f -m 60 "http://localhost${1}") || return
+  version=$(printf '%s\n' "${answer}" | xargs | tr '[:upper:]' '[:lower:]')
   case "${version}" in
     *[\<\>\"\\]*) return ;;
   esac
