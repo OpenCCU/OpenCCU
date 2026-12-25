@@ -128,6 +128,7 @@ jobs:
           python3 scripts/testcases/build/test_apply_base_pr.py -v
           python3 scripts/testcases/build/test_retired_addons.py -v
           python3 scripts/testcases/build/test_check_port_forwarding.py -v
+          python3 scripts/testcases/build/test_check_addon_updates.py -v
 
       - name: Check Package consistency
         run: |
