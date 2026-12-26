@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-OPENCCU_BASE_VERSION = 26b0a7782522ea932b212dab1b687ce9a34c471d
+OPENCCU_BASE_VERSION = 282f5a21e8f4fee2411c855d0de46b2e2cb39cd8
 OPENCCU_BASE_COMPAT_VERSION = 3.89.16
 OPENCCU_BASE_SITE = https://github.com/OpenCCU/OpenCCU-Base
 OPENCCU_BASE_SITE_METHOD = git
