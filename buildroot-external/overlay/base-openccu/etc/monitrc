@@ -424,9 +424,11 @@ check network eth0 interface eth0
       exec "/bin/triggerAlarm.tcl 'eth0 interface: link speed changed' 'WatchDog: eth0-speed' true"
     depends on eth0LinkCheck
 
-check program eth0LinkCheck with path "/bin/grep -q 1 /sys/class/net/eth0/carrier"
+# monit skips all checks depending on this one while there is no link and
+# resumes them afterwards. An "unmonitor" would last until the next reboot.
+check program eth0LinkCheck with path "/bin/checkLink.sh eth0" with timeout 4000 seconds
     group system
-    if status != 0 for 1 cycles then unmonitor
+    if status != 0 for 1 cycles then alert
 
 # network interface (wlan0) monitoring
 check network wlan0 interface wlan0
