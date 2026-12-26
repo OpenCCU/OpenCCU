@@ -7,10 +7,13 @@
 			</PatternLayout>
 		</File>
 		<Syslog name="SYSLOG" host="127.0.0.1" port="514" protocol="UDP"
-				facility="LOCAL0" appName="HmIPServer" format="RFC5424">
-			<PatternLayout>
-				<Pattern>%d{ISO8601_BASIC} %c %pid %-5p [%t] %m</Pattern>
-			</PatternLayout>
+				facility="LOCAL0" appName="HmIPServer" format="RFC5424"
+				exceptionPattern="%ex">
+			<!-- no layout here: it would replace the one of format="RFC5424" -->
+			<LoggerFields sdId="log4j" enterpriseId="32473">
+				<KeyValuePair key="logger" value="%c"/>
+				<KeyValuePair key="thread" value="%t"/>
+			</LoggerFields>
 		</Syslog>
 	</Appenders>
 	<Loggers>
