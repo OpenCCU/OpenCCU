@@ -123,6 +123,7 @@ jobs:
           python3 scripts/testcases/build/test_fwinstall_bootfs_preserve.py -v
           python3 scripts/testcases/build/test_sshd_config.py -v
           python3 scripts/testcases/build/test_openccu_base_changes.py -v
+          python3 scripts/testcases/build/test_snapshot_contents.py -v
           python3 scripts/testcases/build/test_release_notes.py -v
           python3 scripts/testcases/build/test_recovery_https.py -v
           python3 scripts/testcases/build/test_dwc_otg_bounce.py -v

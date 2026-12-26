@@ -820,6 +820,26 @@ jobs:
           VERSION=${{ env.BUILD_VERSION }}-${{ env.GITHUB_SHA7 }}
           sed -i "s/^\(version:\)\(.*\)/\1 ${VERSION}/" home-assistant-addon-dev/config.yaml
 
+      # List the pull requests contained in this snapshot in docs/SNAPSHOT.md.
+      # It is committed with the snapshot bump below; if it cannot be
+      # generated, the snapshot is published with the previous list.
+      - name: Checkout OpenCCU-Base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: OpenCCU/OpenCCU-Base
+          path: openccu-base
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+        continue-on-error: true
+
+      - name: Update snapshot contents
+        run: |
+          python3 scripts/snapshot-contents.py . openccu-base "${GITHUB_SHA}" \
+            "${BUILD_VERSION}-${GITHUB_SHA7}" >/tmp/SNAPSHOT.md
+          cp /tmp/SNAPSHOT.md docs/SNAPSHOT.md
+        continue-on-error: true
+
       # download rpi manifest files
       - name: Download rpi3 manifest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
