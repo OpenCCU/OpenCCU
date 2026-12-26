@@ -78,6 +78,16 @@ class ConnectionStateFileTest(unittest.TestCase):
         self.assertEqual([line for line in lines if "ConnectionStateFile" in line],
                          ["ConnectionStateFile = /tmp/own"])
 
+    def test_setting_of_another_interface_does_not_count(self):
+        section = "\n[Interface 1]\nType = CCU2\nConnectionStateFile = /tmp/own\n"
+        template = (RFD / "config_templates/rfd.conf").read_text()
+        for conf in (template + section, section + "\n" + template):
+            with self.subTest(first=conf.index("[Interface 1]") < conf.index("[Interface 0]")):
+                self.user_conf.write_text(conf)
+                lines = self.init("HB-RF-ETH@192.0.2.1")
+                self.assertEqual(lines[lines.index("[Interface 0]") + 1], self.entry)
+                self.assertEqual(lines.count("ConnectionStateFile = /tmp/own"), 1)
+
     def test_module_connected_otherwise(self):
         for devtype in ("GPIO", "GPIO@fe201000.serial", "HB-RF-USB-2@usb-1.2", ""):
             with self.subTest(devtype=devtype):

@@ -97,7 +97,7 @@ init() {
   # a RF gateway for the devices with roaming enabled in the meantime.
   if [[ -r "${HB_RF_ETH_STATE}" ]] &&
      echo "${HM_HMRF_DEVTYPE}" | grep -q "^HB-RF-ETH" &&
-     ! grep -q "^ConnectionStateFile" /var/etc/rfd.conf; then
+     ! sed -n '/^\[Interface 0\]/,/^\[/p' /var/etc/rfd.conf | grep -q "^ConnectionStateFile"; then
     sed -i "s|^\[Interface 0\].*$|&\nConnectionStateFile = ${HB_RF_ETH_STATE}|" /var/etc/rfd.conf
   fi
 }
