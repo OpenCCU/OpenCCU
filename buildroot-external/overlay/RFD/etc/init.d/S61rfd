@@ -7,6 +7,7 @@
 LOGLEVEL_RFD=5
 CFG_TEMPLATE_DIR=/etc/config_templates
 PIDFILE=/var/run/rfd.pid
+HB_RF_ETH_STATE=/sys/class/hb-rf-eth/hb-rf-eth/is_connected
 
 [[ -r /var/hm_mode ]] && . /var/hm_mode
 
@@ -90,6 +91,15 @@ init() {
   # users should not override
   cp -a /etc/config/rfd.conf /var/etc/
   sed -i -e 's/^Listen\s\+Port\s*=.*$/Listen Port = 32001/' /var/etc/rfd.conf
+
+  # multimacd keeps /dev/mmd_bidcos open while a RF module connected via
+  # HB-RF-ETH is not reachable. Tell rfd where to see that, so that it can use
+  # a RF gateway for the devices with roaming enabled in the meantime.
+  if [[ -r "${HB_RF_ETH_STATE}" ]] &&
+     echo "${HM_HMRF_DEVTYPE}" | grep -q "^HB-RF-ETH" &&
+     ! sed -n '/^\[Interface 0\]/,/^\[/p' /var/etc/rfd.conf | grep -q "^ConnectionStateFile"; then
+    sed -i "s|^\[Interface 0\].*$|&\nConnectionStateFile = ${HB_RF_ETH_STATE}|" /var/etc/rfd.conf
+  fi
 }
 
 waitStartupComplete() {
