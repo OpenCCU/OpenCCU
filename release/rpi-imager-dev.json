@@ -1,45 +1,45 @@
 {
   "os_list": [
     {
-      "name": "OpenCCU 3.89.16.20261224-49d16d (Pi 5)",
+      "name": "OpenCCU 3.89.16.20261226-9fe1cf (Pi 5)",
       "description": "Lightweight Linux OS for running a HomeMatic/homematicIP IoT central.",
-      "url": "https://github.com/OpenCCU/OpenCCU/releases/download/snapshots/OpenCCU-3.89.16.20261224-49d16d-rpi5.zip",
+      "url": "https://github.com/OpenCCU/OpenCCU/releases/download/snapshots/OpenCCU-3.89.16.20261226-9fe1cf-rpi5.zip",
       "icon": "https://raw.githubusercontent.com/OpenCCU/OpenCCU/master/release/rpi-imager-dev.png",
-      "release_date": "2026-12-24",
+      "release_date": "2026-12-26",
       "extract_size": 2418991616,
-      "extract_sha256": "fab96d51e1a790aba742aadd125a6cdb0644e4ad91817f05428b1828b02cce36",
-      "image_download_size": 398017478,
-      "image_download_sha256": "544ae1501a47d500a0489d4b8ebea603e82aaf2491c8ab620d627c460293c2ab",
+      "extract_sha256": "25347d13a85b08d27ac03ff7204797f3de5bf962907a9cfe701146a1ddfaf271",
+      "image_download_size": 398049517,
+      "image_download_sha256": "0ccd9ac68eb668aa73727fcd76254c0fe1cd1939453976206fde56d21f7e4fe4",
       "website": "https://github.com/OpenCCU/OpenCCU/releases/tag/snapshots",
       "devices": [
         "pi5-64bit"
       ]
     },
     {
-      "name": "OpenCCU 3.89.16.20261224-49d16d (Pi 4, Pi 400)",
+      "name": "OpenCCU 3.89.16.20261226-9fe1cf (Pi 4, Pi 400)",
       "description": "Lightweight Linux OS for running a HomeMatic/homematicIP IoT central.",
-      "url": "https://github.com/OpenCCU/OpenCCU/releases/download/snapshots/OpenCCU-3.89.16.20261224-49d16d-rpi4.zip",
+      "url": "https://github.com/OpenCCU/OpenCCU/releases/download/snapshots/OpenCCU-3.89.16.20261226-9fe1cf-rpi4.zip",
       "icon": "https://raw.githubusercontent.com/OpenCCU/OpenCCU/master/release/rpi-imager-dev.png",
-      "release_date": "2026-12-24",
+      "release_date": "2026-12-26",
       "extract_size": 2418991616,
-      "extract_sha256": "6d29aa6dc045a67686a4e5e24e448e4541abb975cf72778e6d33614c5941af56",
-      "image_download_size": 398580183,
-      "image_download_sha256": "47e056e92357e796a9ab52b834f6668bf6a31414389f3037ee247f47c15ed56a",
+      "extract_sha256": "57f73f2ce600881df605c76b20d3038e7732e160fe067e352460d2fd4438e9ee",
+      "image_download_size": 398551155,
+      "image_download_sha256": "d7bd2c0c60a2304742ddd3583e3bf4fbb39dfb9aeb4dfc5296ba9db7c68a4d69",
       "website": "https://github.com/OpenCCU/OpenCCU/releases/tag/snapshots",
       "devices": [
         "pi4-64bit"
       ]
     },
     {
-      "name": "OpenCCU 3.89.16.20261224-49d16d (Pi 3, Pi Zero 2, ELV-Charly, CCU3)",
+      "name": "OpenCCU 3.89.16.20261226-9fe1cf (Pi 3, Pi Zero 2, ELV-Charly, CCU3)",
       "description": "Lightweight Linux OS for running a HomeMatic/homematicIP IoT central.",
-      "url": "https://github.com/OpenCCU/OpenCCU/releases/download/snapshots/OpenCCU-3.89.16.20261224-49d16d-rpi3.zip",
+      "url": "https://github.com/OpenCCU/OpenCCU/releases/download/snapshots/OpenCCU-3.89.16.20261226-9fe1cf-rpi3.zip",
       "icon": "https://raw.githubusercontent.com/OpenCCU/OpenCCU/master/release/rpi-imager-dev.png",
-      "release_date": "2026-12-24",
+      "release_date": "2026-12-26",
       "extract_size": 2418991616,
-      "extract_sha256": "c5036d796b0ceb799d5fcd9a13dfa5b7e8fef71fb4846a4f8b4ac557da47efa1",
-      "image_download_size": 398550076,
-      "image_download_sha256": "aa54bb13794e314680a8f0426de47f59cb324d1241fd4949039336b503d54e72",
+      "extract_sha256": "1155df0ed1509323fd8f3676211aa26d10bf75f503118be94b57d205740c6ab9",
+      "image_download_size": 398567725,
+      "image_download_sha256": "15d2114a87788ee83a6f0ee1576265ea43e97e22d59e8a6c738ceb79b18d4af9",
       "website": "https://github.com/OpenCCU/OpenCCU/releases/tag/snapshots",
       "devices": [
         "pi3-64bit"
