@@ -302,17 +302,15 @@ check program temperature with path /bin/sh -c "(cat /sys/class/thermal/thermal_
       exec "/bin/triggerAlarm.tcl 'high system temperature (> 80 deg) detected' 'WatchDog: high-temp' true"
       repeat every 24 cycles
 
-# internet connectivity monitoring
-check program internetCheck with path "/usr/bin/test -e /var/status/hasInternet"
+# internet connectivity monitoring: test the connection once per minute, 5 failed
+# tests in a row raise the alarm. The script also keeps /var/status/hasInternet up
+# to date and always succeeds with /etc/config/internetCheckDisabled.
+check program internetCheck with path "/bin/checkInternet"
     group system
-    if status != 0 for 24 cycles then
+    every "* * * * *"
+    if status != 0 for 5 cycles then
       exec "/bin/triggerAlarm.tcl 'No internet connection detected' 'WatchDog: no-internet' true"
-      repeat every 24 cycles
-    depends on internetCheckEnabled
-
-check program internetCheckEnabled with path "/usr/bin/test -e /etc/config/internetCheckDisabled"
-    group system
-    if status = 0 for 1 cycles then unmonitor
+      repeat every 5 cycles
 
 # check for an unclean shutdown by checking for /var/status/uncleanShutdown
 check program uncleanShutdownCheck with path "/usr/bin/test -e /var/status/uncleanShutdown"
