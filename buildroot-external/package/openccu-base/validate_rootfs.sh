@@ -54,8 +54,6 @@ www/session.tcl tcl/eq3_old/session.tcl
 www/user.tcl tcl/eq3_old/user.tcl
 www/api/eq3/rega.tcl ../../tcl/eq3/rega.tcl
 www/api/eq3/session.tcl ../../tcl/eq3/session.tcl
-www/pda/eq3/rega.tcl ../../tcl/eq3/rega.tcl
-www/pda/eq3/session.tcl ../../tcl/eq3/session.tcl
 www/config/cgi.tcl ../tcl/extern/cgi.tcl
 www/config/common.tcl ../tcl/eq3_old/common.tcl
 www/config/once.tcl ../tcl/eq3_old/once.tcl
@@ -81,8 +79,6 @@ fi
 
 for tcl_file in \
   www/api/eq3/hmscript.tcl \
-  www/pda/fav.cgi \
-  www/pda/favlist.cgi \
   www/tcl/eq3/rega.tcl; do
   "$tclsh" /dev/stdin "${rootfs}/${tcl_file}" <<'TCL'
 set file_name [lindex $argv 0]
@@ -95,15 +91,6 @@ if {![info complete $contents]} {
 }
 TCL
 done
-
-fav_list_pattern="regexp {^[0-9]+\$} \$favListId"
-fav_pattern="regexp {^[0-9]+\$} \$favId"
-for pda_file in www/pda/fav.cgi www/pda/favlist.cgi; do
-  grep -Fq "$fav_list_pattern" "${rootfs}/${pda_file}" || \
-    die "PDA favourite-list ID validation is missing from $pda_file"
-done
-grep -Fq "$fav_pattern" "${rootfs}/www/pda/fav.cgi" || \
-  die "PDA favourite ID validation is missing"
 
 "$tclsh" "${repo_root}/scripts/testcases/security/rega_script_injection_test.tcl" \
   "$rootfs"

@@ -12,8 +12,7 @@
 # declarations. The escaping helpers escaped the quote character but NOT the
 # backslash, so a crafted value could introduce an unescaped quote and break
 # out of the string literal -> the remainder is parsed as live ReGa script
-# (system.Exec -> command execution as root). The PDA interface interpolated
-# request parameters with no escaping at all.
+# (system.Exec -> command execution as root).
 #
 # What we verified on a real ReGa engine (non-destructive, WriteLine only):
 #
@@ -79,11 +78,6 @@ proc json_toString {str} {
     }
     return "\"[string map $map $str]\""
 }
-# PDA entry-point validator added by the patch
-proc pda_validate_id {x} {
-    if {![regexp {^[0-9]+$} $x]} { return "" }
-    return $x
-}
 
 # --- the security invariant --------------------------------------------------
 # Given the bytes that go BETWEEN the surrounding quotes of  var x = "<body>";
@@ -132,11 +126,6 @@ ok "backslash preserved (no data loss)" \
 # 4) json_toString was already correct (regression guard, unchanged by patch)
 ok "json_toString already escapes backslash" \
     {![literal_is_unsafe [string range [json_toString {a\b}] 1 end-1]]}
-
-# 5) PDA numeric-id validation rejects injection, keeps valid ids
-ok "pda rejects injected favId"   {[pda_validate_id {0";system.Exec("id")}] eq ""}
-ok "pda rejects empty favId"      {[pda_validate_id {}] eq ""}
-ok "pda keeps numeric favId"      {[pda_validate_id {1234}] eq {1234}}
 
 puts ""
 if {$::failures == 0} {

@@ -10,7 +10,7 @@ the *escaped* value can never terminate or escape that enclosing `"..."`
 literal — i.e. it must contain **no unescaped `"`** and must **not end in an odd
 run of `\`** (a trailing lone backslash would escape the closing quote). The
 root cause was that the escapers doubled the quote but left `\` untouched, and
-the PDA interface did no escaping at all.
+the PDA interface (`/pda`) did no escaping at all.
 
 ## Layer 1 — escaper logic, isolated (`tclsh`)
 
@@ -21,7 +21,7 @@ invariant above against quote/backslash payloads.
 
 ```text
 $ tclsh scripts/testcases/security/rega_script_injection_test.tcl
-... 22 assertions ...
+... 19 assertions ...
 ALL TESTS PASSED   (exit 0)
 ```
 
@@ -30,8 +30,7 @@ Key cases:
   `\";WriteLine(31337);!`, `\\\";system.Exec("id")`);
 - the **old** escaper → **unsafe** for `\";WriteLine(31337);!` (documents the CVE);
 - `a\b` → `a\\b` (legitimate backslashes preserved — also fixes silent data loss);
-- `json_toString` already escaped `\` → regression guard only, unchanged by the patch;
-- PDA validator: `0";system.Exec("id")` → `""`, `1234` → `1234`.
+- `json_toString` already escaped `\` → regression guard only, unchanged by the patch.
 
 ## Layer 2 — real ReGa engine (the decisive test)
 
@@ -64,9 +63,9 @@ the would-be payload is just data.
   commit pinned by `OPENCCU_BASE_VERSION` in `openccu-base.mk`
   (`buildroot-external/package/openccu-base/stage_assets.sh`), and
   `validate_rootfs.sh` checks that rootfs: generated files, compatibility
-  symlinks, Tcl syntax of the 4 edited Tcl files (`info complete`, brace
-  balance), the PDA ID validation, and the security regression against the
-  actual helper implementations.
+  symlinks, Tcl syntax of the 2 edited Tcl files (`info complete`, brace
+  balance), and the security regression against the actual helper
+  implementations.
 
 ## Layer 4 — functional regression on the live WebUI (does legit `\` still work?)
 
@@ -94,9 +93,10 @@ so escaper-doubling and parser-halving cancel) and neutralizes the injection.
 - **JSON-RPC** (`/api/homematic.cgi`): every method routes user strings through
   `hmscript` → fixing `hmscript_escapeString` covers the whole surface
   (`www/api/methods/**` has no raw script-building of its own).
-- **PDA** (`/pda/*.cgi`): only `favId`/`favListId` are user-controlled; all other
-  IDs are server-derived via `dom.GetObject`. Validating those two at the request
-  entry points (`fav.cgi`, `favlist.cgi`) covers all 36 downstream sinks.
+- **PDA** (`/pda/*.cgi`): no longer checked here. The unused interface is
+  removed with
+  [OpenCCU/OpenCCU-Base#595](https://github.com/OpenCCU/OpenCCU-Base/pull/595);
+  builds with an older OpenCCU-Base still contain its files.
 - `rega_escape`: latent (no caller today) but fixed to match.
 
 ## Reproduce
