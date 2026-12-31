@@ -455,13 +455,20 @@ check program underVoltageCheck with path "/bin/checkUndervoltage.sh"
 
 # internet connectivity monitoring: test the connection once per minute, 5 failed
 # tests in a row raise the alarm. The script also keeps /var/status/hasInternet up
-# to date and always succeeds with /etc/config/internetCheckDisabled.
+# to date.
 check program internetCheck with path "/bin/checkInternet"
     group system
     every "* * * * *"
     if status != 0 for 5 cycles then
       exec "/bin/triggerAlarm.tcl 'No internet connection detected' 'WatchDog: no-internet' true"
       repeat every 5 cycles
+    depends on internetCheckEnabled
+
+# Nothing is run any more while the check is switched off. The settings of the
+# WebUI resume it with "monit monitor internetCheck", a reload would not do so.
+check file internetCheckEnabled with path "/etc/config/internetCheckDisabled"
+    group system
+    if exist then unmonitor
 
 # check for a non-empty /tmp/badblocks.txt file and warn the user accordingly
 check program badblocksCheck with path "/usr/bin/test -s /tmp/badblocks.txt"

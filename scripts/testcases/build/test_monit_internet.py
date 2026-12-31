@@ -2,9 +2,8 @@
 """Check that monit runs the internet check itself.
 
 The check used to be run by hss_led while monit only looked for the status
-file, so that both waiting times added up (OpenCCU/OpenCCU#3164). A separate
-check for /etc/config/internetCheckDisabled disabled the monitoring until the
-next reboot, even if the check was switched on again before.
+file, so that both waiting times added up (OpenCCU/OpenCCU#3164). While the
+check is switched off, monit runs nothing at all.
 """
 from pathlib import Path
 import os
@@ -37,12 +36,15 @@ class MonitInternetTest(unittest.TestCase):
                 self.assertIn('every "* * * * *"', block)
                 self.assertIn("if status != 0 for 5 cycles then", block)
 
-    def test_switched_off_check_does_not_end_the_monitoring(self):
+    def test_switched_off_check_is_not_run(self):
         for monitrc in MONITRCS:
             with self.subTest(monitrc=str(monitrc.relative_to(ROOT))):
                 text = monitrc.read_text()
-                self.assertNotIn("internetCheckEnabled", text)
-                self.assertNotIn("unmonitor", " ".join(internet_block(text)))
+                self.assertIn("depends on internetCheckEnabled", internet_block(text))
+                # tested by monit itself, without a program
+                self.assertIn('\ncheck file internetCheckEnabled with path "/etc/config/internetCheckDisabled"\n'
+                              "    group system\n"
+                              "    if exist then unmonitor\n", text)
 
 
 class CheckInternetTest(unittest.TestCase):
