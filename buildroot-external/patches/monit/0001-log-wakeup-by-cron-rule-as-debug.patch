@@ -1,0 +1,20 @@
+monit: log the wakeup by a cron-style rule as debug message only
+
+The scheduler of monit 6.0.0 wakes up the main loop with SIGUSR1 whenever a
+cron-style "every" rule matches. The message about this signal was written
+with level info, i.e. once per minute for 'every "* * * * *"'.
+
+monit 6.1.0 logs it as debug message as well, so this patch can be removed
+with the update to that version.
+
+--- a/src/monit.c
++++ b/src/monit.c
+@@ -667,7 +667,7 @@
+ 
+                         if (Run.flags & Run_DoWakeup) {
+                                 Run.flags &= ~Run_DoWakeup;
+-                                Log_info("Awakened by User defined signal 1\n");
++                                DEBUG("Awakened by User defined signal 1\n");
+                         }
+ 
+                         if (Run.flags & Run_Stopped) {
