@@ -307,14 +307,14 @@ entries:
         - name: Documentation
           url: https://github.com/OpenCCU/OpenCCU/wiki
     apiVersion: v2
-    appVersion: 3.89.16.20261231-c260177
-    created: "2026-12-31T04:09:45.400230805Z"
+    appVersion: 3.89.16.20270101-bac65eb
+    created: "2027-01-01T03:27:59.104603967Z"
     dependencies:
     - name: common
       repository: https://bjw-s-labs.github.io/helm-charts/
       version: 0.2.2
     description: HomeMatic/homematicIP CCU central based on OpenCCU
-    digest: 1a6203807d1a360027890c95ad657b9198ea15177214899f134b19628c59ad2c
+    digest: b4e068d696f081fb08c57c582a5ba938480bedce2ed509706fe906188e7511d8
     home: https://github.com/OpenCCU/OpenCCU
     icon: https://raw.githubusercontent.com/OpenCCU/OpenCCU/master/home-assistant-addon/icon.png
     keywords:
@@ -1146,4 +1146,4 @@ entries:
     urls:
     - https://OpenCCU.github.io/OpenCCU/raspberrymatic-3.55.10.tgz
     version: 3.55.10
-generated: "2026-12-31T04:09:45.397379373Z"
+generated: "2027-01-01T03:27:59.100871041Z"
