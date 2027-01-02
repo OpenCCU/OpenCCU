@@ -36,13 +36,15 @@ class LogLevelTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="hmipserver-log-") as temp:
             root = Path(temp)
             (root / "varetc").mkdir()
+            shutil.copy(ETC / "config_templates/log4j2.xml", root)
             (root / "syslog").write_text(syslog)
             part = source[start:end]
-            part = part.replace("/var/etc/", f"{root}/varetc/")
-            part = part.replace("/etc/config/syslog", f"{root}/syslog")
-            script = (f"CFG_TEMPLATE_DIR={ETC}/config_templates\n"
-                      f"LOGLEVEL_HMIP=error\n{part}")
-            subprocess.run([*SHELL, "-c", script], check=True, timeout=30)
+            # relative paths: the ones of the checkout and of the temporary
+            # directory may contain spaces
+            part = part.replace("/var/etc/", "varetc/")
+            part = part.replace("/etc/config/syslog", "./syslog")
+            script = f"CFG_TEMPLATE_DIR=.\nLOGLEVEL_HMIP=error\n{part}"
+            subprocess.run([*SHELL, "-c", script], cwd=root, check=True, timeout=30)
             loggers = ET.parse(root / "varetc/log4j2.xml").getroot().find("Loggers")
         return {logger.get("name", "root"): logger.get("level") for logger in loggers}
 
