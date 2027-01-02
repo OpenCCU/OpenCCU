@@ -18,6 +18,13 @@
 	</Appenders>
 	<Loggers>
 		<Logger name="de.eq3" level="info"/>
+		<!-- progress of firmware transfers to devices, which the WebUI shows.
+		     S62HMServer keeps the levels of these two loggers. The messages
+		     denied here are written every 5 minutes, even without any update -->
+		<Logger name="de.eq3.cbcs.server.core.otau" level="info">
+			<RegexFilter regex=".*(Accesspoints in (RF|Wired) Queue|Handler utilization: [0-9]+/[0-9]+ used).*" onMatch="DENY" onMismatch="NEUTRAL"/>
+		</Logger>
+		<Logger name="de.eq3.cbcs.server.core.otau.handler" level="debug"/>
 		<Logger name="org" level="error"/>
 		<Logger name="com" level="error"/>
 		<Root level="info">
