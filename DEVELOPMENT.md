@@ -63,7 +63,7 @@ OCI packages require a secret to be uploaded `CR_PAT`. See GitHub [instructions(
 
 - **ci**: on each push, pull request or manual - builds all artefacts (dev versions)
 - **release**: manually triggered - builds a draft release and attach official builds. Updates OCI and Helm latest tags.
-- **snapshot**: nightly, started by an external cronjob via `workflow_dispatch` with `only_if_changes=true` (builds only if there are new commits; GitHub's own `schedule` trigger is not used because it starts hours late) - only works on official repo (dummy in fork) - uploads all snapshot versions
+- **snapshot**: nightly, started by an external cronjob via `workflow_dispatch` with `only_if_changes=true` (builds only if there are new commits; GitHub's own `schedule` trigger is not used because it starts hours late) - only works on official repo (dummy in fork) - uploads all snapshot versions and lists the pull requests they contain in [docs/SNAPSHOT.md](docs/SNAPSHOT.md)
 
 ## How to draft a release
 
