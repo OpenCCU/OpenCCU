@@ -115,6 +115,7 @@ jobs:
           python3 scripts/testcases/build/test_rf_stack_restart.py -v
           python3 scripts/testcases/build/test_rf_host_connected.py -v
           python3 scripts/testcases/build/test_rfd_config.py -v
+          python3 scripts/testcases/build/test_hmipserver_log.py -v
           python3 scripts/testcases/build/test_monit_lighttpd.py -v
           python3 scripts/testcases/build/test_monit_eth0.py -v
           python3 scripts/testcases/build/test_monit_internet.py -v

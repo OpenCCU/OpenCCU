@@ -81,8 +81,16 @@ init() {
   fi
 
   # modify "priority value" values in log4j2.xml to set the
-  # global loglevel
-  sed -i "s/level=\".*\"/level=\"$(echo ${LOGLEVEL_HMIP} | tr '[:upper:]' '[:lower:]')\"/g" /var/etc/log4j2.xml
+  # global loglevel. The loggers for the transfer of firmware to devices keep
+  # their own levels, unless the global one logs more: the WebUI reads the
+  # progress of a transfer from the log
+  # (cf. https://github.com/OpenCCU/OpenCCU-Base/issues/573)
+  loglevel_hmip=$(echo "${LOGLEVEL_HMIP}" | tr '[:upper:]' '[:lower:]')
+  case "${loglevel_hmip}" in
+    debug|trace) loglevel_keep="" ;;
+    *) loglevel_keep='/name="de\.eq3\.cbcs\.server\.core\.otau[".]/!' ;;
+  esac
+  sed -i "${loglevel_keep}s/level=\".*\"/level=\"${loglevel_hmip}\"/g" /var/etc/log4j2.xml
 
   # if the userfs is located on a non-mmc device (not on a SD card)
   # we can safely use the old /usr/local/sdcard directory path as
